@@ -15,13 +15,12 @@ import ai as ai_service
 import batch
 import credits_schema
 import credits_service
-import docs_page
 import frontend
+import materials as materials_service
 import payments_service
 import schemas
 import script_templates
 import tasks as task_service
-from ai import ai_gateway
 from auth import (
     create_access_token,
     get_current_user,
@@ -33,7 +32,7 @@ from catalog import (
     CREDIT_PACKAGE_CATALOG,
     PAYSUITE_METHODS,
     PLAN_CATALOG,
-    PURCHASABLE_METHODS,
+    PUBLIC_PAYMENT_METHODS,
     WELCOME_BONUS_CREDITS,
 )
 from config import settings
@@ -62,23 +61,24 @@ app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description=(
-        "Backend SaaS da ClipForge IA — geração de vídeos com IA, roteiros com IA "
-        "(Vercel AI Gateway) e pagamentos M-Pesa / e-Mola (Paysuite), link Paysuite e PayPal."
+        "ClipForge IA — estúdio de vídeo com IA: geração de roteiros, recursos visuais "
+        "gratuitos e assinaturas internacionais com PayPal."
     ),
-    # A UI embutida do Swagger/Redoc gera ids DOM como "/auth/register_post"
-    # (com barras), que quebram o runtime de preview; /docs é servido por docs_page.
+    # A documentação técnica da API não é exposta publicamente.
     docs_url=None,
     redoc_url=None,
+    openapi_url=None,
     openapi_tags=[
         {"name": "auth", "description": "Cadastro, login e sessão"},
         {"name": "users", "description": "Estatísticas e vídeos do usuário"},
         {"name": "plans", "description": "Planos de assinatura"},
-        {"name": "payments", "description": "Checkout, links de pagamento e webhook Paysuite"},
-        {"name": "credits", "description": "Créditos avulsos e histórico"},
+        {"name": "payments", "description": "Checkout e webhooks PayPal"},
+        {"name": "credits", "description": "Créditos e histórico"},
         {"name": "videos", "description": "Tarefas de geração de vídeo"},
+        {"name": "materials", "description": "Recursos visuais gratuitos"},
         {"name": "templates", "description": "Templates de roteiro"},
         {"name": "batch", "description": "Processamento em lote (CSV)"},
-        {"name": "ai", "description": "Geração de roteiros com IA (Vercel AI Gateway)"},
+        {"name": "ai", "description": "Geração de roteiros com IA"},
         {"name": "internal", "description": "Endpoints internos do worker"},
     ],
 )
@@ -212,24 +212,21 @@ def _get_owned_payment(db: Session, payment_id: int, user: User) -> Payment:
 # =============================================================================
 @app.get("/health", tags=["root"])
 def health():
+    ai_info = ai_service.provider_status()
     return {
         "status": "ok",
         "service": settings.APP_NAME,
         "version": settings.APP_VERSION,
-        "paysuite_configured": paysuite.is_configured(),
         "paypal_configured": paypal.is_configured(),
-        "ai_configured": ai_gateway.is_configured(),
+        "ai_configured": ai_info["configured"],
+        "ai_provider": ai_info["provider"],
+        "nvidia_configured": ai_service.nvidia_client.is_configured(),
     }
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def root():
     return HTMLResponse(frontend.render_app_html())
-
-
-@app.get("/docs", response_class=HTMLResponse, include_in_schema=False)
-def api_docs():
-    return HTMLResponse(docs_page.render_docs_html(app.openapi()))
 
 
 # =============================================================================
@@ -340,14 +337,14 @@ def subscribe(
     "/payments/options", response_model=schemas.PaymentOptionsResponse, tags=["payments"]
 )
 def payment_options():
-    """Catálogo público de planos, pacotes e links de pagamento do dashboard."""
+    """Catálogo público de planos e métodos de pagamento disponíveis na plataforma."""
     return schemas.PaymentOptionsResponse(
         paysuite_configured=paysuite.is_configured(),
         paypal_configured=paypal.is_configured(),
-        methods=list(PURCHASABLE_METHODS),
+        methods=list(PUBLIC_PAYMENT_METHODS),
         plans=_plans_catalog(),
         credit_packages=credits_schema.CREDIT_PACKAGES,
-        payment_links=settings.paysuite_payment_links,
+        payment_links={},
     )
 
 
@@ -558,14 +555,14 @@ def payment_success_page(
     if paypal_status == "completed":
         title = "Pagamento confirmado"
         message = (
-            "O seu pagamento PayPal foi confirmado e o seu plano ou os seus créditos "
-            "já estão ativos. Pode fechar esta página e voltar à ClipForge IA."
+            "O seu pagamento PayPal foi confirmado e a sua subscrição já está ativa. "
+            "Pode fechar esta página e voltar à ClipForge IA."
         )
     elif paypal_status == "pending":
         title = "Pagamento em processamento"
         message = (
-            "O seu pagamento PayPal está a ser confirmado. O plano ou os créditos "
-            "aparecem na sua conta em poucos segundos."
+            "O seu pagamento PayPal está a ser confirmado. A sua subscrição fica ativa "
+            "na sua conta em poucos segundos."
         )
     elif paypal_status == "failed":
         title = "Pagamento não concluído"
@@ -575,8 +572,8 @@ def payment_success_page(
     else:
         title = "Pagamento recebido"
         message = (
-            "Se concluiu o pagamento no PayPal, M-Pesa ou e-Mola, o seu plano ou os "
-            "seus créditos são ativados automaticamente em poucos segundos."
+            "Se concluiu o pagamento no PayPal, a sua subscrição é ativada "
+            "automaticamente em poucos segundos."
         )
 
     return HTMLResponse(
@@ -608,7 +605,7 @@ def payment_success_page(
     <h1>{escape(title)}</h1>
     <p>{escape(message)}</p>
     <p>Pode fechar esta página e voltar à ClipForge IA.</p>
-    <p><a href="/">Voltar à ClipForge IA</a> · <a href="/docs">Documentação da API</a></p>
+    <p><a href="/">Voltar à ClipForge IA</a></p>
   </main>
 </body>
 </html>"""
@@ -832,9 +829,11 @@ def _request_oidc_token(request: Request) -> Optional[str]:
 @app.get("/ai/status", response_model=schemas.AIStatusResponse, tags=["ai"])
 def ai_status(request: Request):
     """Estado da geração com IA (o botão só aparece no estúdio se estiver pronta)."""
+    info = ai_service.provider_status(_request_oidc_token(request))
     return schemas.AIStatusResponse(
-        configured=ai_gateway.is_configured(_request_oidc_token(request)),
-        model=ai_gateway.model,
+        configured=info["configured"],
+        model=info["model"],
+        provider=info["provider"],
     )
 
 
@@ -852,16 +851,42 @@ def generate_script(
         )
     request_token = _request_oidc_token(request)
     try:
-        result = ai_gateway.generate_script(
+        result = ai_service.generate_script(
             subject=subject,
             aspect_ratio=payload.aspect_ratio,
             duration_seconds=payload.duration_seconds,
             request_token=request_token,
         )
     except ai_service.AIError as exc:
-        status_code = 503 if not ai_gateway.is_configured(request_token) else 502
+        configured = ai_service.provider_status(request_token)["configured"]
+        status_code = 503 if not configured else 502
         raise HTTPException(status_code=status_code, detail=str(exc))
     return schemas.ScriptGenerateResponse(subject=subject, **result)
+
+
+# =============================================================================
+# Recursos visuais gratuitos (Pexels, Pixabay, Openverse, Wikimedia Commons)
+# =============================================================================
+@app.get(
+    "/materials/search",
+    response_model=schemas.MaterialSearchResponse,
+    tags=["materials"],
+)
+def search_materials(
+    query: str,
+    media_type: str = "image",
+    count: int = 8,
+    current_user: User = Depends(get_current_user),
+):
+    """Busca imagens/vídeos gratuitos para usar como recursos visuais do vídeo."""
+    del current_user
+    text = query.strip()
+    if len(text) < 2:
+        raise HTTPException(
+            status_code=400, detail="Escreva pelo menos 2 caracteres para buscar recursos."
+        )
+    result = materials_service.search_media(text, media_type=media_type, count=count)
+    return schemas.MaterialSearchResponse(**result)
 
 
 # =============================================================================

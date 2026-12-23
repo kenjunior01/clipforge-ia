@@ -9,7 +9,7 @@ Plataforma de geração de vídeos curtos com inteligência artificial, rebranda
 | Item | Status |
 |------|--------|
 | Marca própria: **ClipForge IA** | ✅ Aplicado |
-| LLM: NVIDIA API (`integrate.api.nvidia.com/v1`) | ✅ Chave fixa no `config.toml` |
+| LLM: NVIDIA API (`integrate.api.nvidia.com/v1`) | ✅ Chave via `NVIDIA_API_KEY` (modelo ativo: `qwen/qwen4-35b-a3b`) |
 | Idioma: Português (pt-BR) | ✅ Interface completa |
 | Upload de imagens (JPG, PNG, WEBP, BMP) | ✅ Até 20MB |
 | Roteiro customizado | ✅ Usuário escreve ou a IA gera |
@@ -35,15 +35,17 @@ Instale em sua máquina local ou VPS:
 
 ## 3. Configurar as chaves de API
 
-O arquivo `config.toml` já vem com a chave NVIDIA fixa. Verifique se está correta:
+Use variáveis de ambiente (não deixe chaves fixas no repositório):
 
 ```toml
 [app]
 llm_provider = "openai"
-openai_api_key = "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"
+openai_api_key = "SUA_CHAVE_NVIDIA"   # nvapi-... (https://build.nvidia.com)
 openai_base_url = "https://integrate.api.nvidia.com/v1"
-openai_model_name = "nvidia/nemotron-4-340b-instruct"
+openai_model_name = "qwen/qwen4-35b-a3b"
 ```
+
+> O modelo `nvidia/nemotron-4-340b-instruct` foi descontinuado pela NVIDIA (410 Gone). Use um modelo ativo da conta, como `qwen/qwen4-35b-a3b`.
 
 Para Pexels/Pixabay (clipes de vídeo grátis), obtenha chaves gratuitas e preencha:
 
@@ -51,6 +53,10 @@ Para Pexels/Pixabay (clipes de vídeo grátis), obtenha chaves gratuitas e preen
 pexels_api_keys = ["SUA_CHAVE_PEXELS"]
 pixabay_api_keys = ["SUA_CHAVE_PIXABAY"]
 ```
+
+No backend SaaS (`backend/`), as mesmas chaves são lidas das variáveis
+`NVIDIA_API_KEY`, `PEXELS_API_KEY` e `PIXABAY_API_KEY`. Sem chave, a plataforma usa
+Openverse e Wikimedia Commons (bancos gratuitos, sem registo) para os recursos visuais.
 
 ---
 

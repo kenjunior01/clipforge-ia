@@ -1,7 +1,7 @@
 from helpers import register_and_login
 
 
-def test_health_root_and_docs(client):
+def test_health_root_and_docs_hidden(client):
     health = client.get("/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
@@ -12,8 +12,14 @@ def test_health_root_and_docs(client):
     assert "ClipForge IA" in root.text
     assert 'id="app-screen"' in root.text
     assert root.headers.get("x-content-type-options") == "nosniff"
-    assert client.get("/docs").status_code == 200
-    assert client.get("/openapi.json").status_code == 200
+    # Plataforma internacional: sem referências locais nem documentação técnica exposta.
+    assert "/docs" not in root.text
+    assert "Paysuite" not in root.text
+    assert "M-Pesa" not in root.text
+    assert "Maputo" not in root.text
+    assert "PayPal" in root.text
+    assert client.get("/docs").status_code == 404
+    assert client.get("/openapi.json").status_code == 404
 
 
 def test_success_page_renders(client):

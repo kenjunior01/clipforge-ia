@@ -28,24 +28,34 @@ _schema_initialized = False
 def _apply_additive_migrations() -> None:
     """Adiciona colunas/índices novos em tabelas já existentes (create_all não altera)."""
     inspector = inspect(engine)
-    if "payments" not in inspector.get_table_names():
-        return
-    existing = {column["name"] for column in inspector.get_columns("payments")}
-    additions = {
-        "provider": "VARCHAR(20) NOT NULL DEFAULT 'paysuite'",
-        "amount_charged": "FLOAT",
-        "provider_payment_id": "VARCHAR(64)",
-    }
+    tables = set(inspector.get_table_names())
     with engine.begin() as conn:
-        for column, ddl in additions.items():
-            if column not in existing:
-                conn.execute(text(f"ALTER TABLE payments ADD COLUMN {column} {ddl}"))
-        conn.execute(
-            text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS ix_payments_provider_payment_id "
-                "ON payments (provider_payment_id)"
+        if "payments" in tables:
+            existing = {column["name"] for column in inspector.get_columns("payments")}
+            additions = {
+                "provider": "VARCHAR(20) NOT NULL DEFAULT 'paysuite'",
+                "amount_charged": "FLOAT",
+                "provider_payment_id": "VARCHAR(64)",
+            }
+            for column, ddl in additions.items():
+                if column not in existing:
+                    conn.execute(
+                        text(f"ALTER TABLE payments ADD COLUMN {column} {ddl}")
+                    )
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_payments_provider_payment_id "
+                    "ON payments (provider_payment_id)"
+                )
             )
-        )
+        if "video_tasks" in tables:
+            existing_tasks = {
+                column["name"] for column in inspector.get_columns("video_tasks")
+            }
+            if "materials_json" not in existing_tasks:
+                conn.execute(
+                    text("ALTER TABLE video_tasks ADD COLUMN materials_json TEXT")
+                )
 
 
 def init_db() -> None:

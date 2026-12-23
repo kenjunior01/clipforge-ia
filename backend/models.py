@@ -1,5 +1,6 @@
 # ClipForge IA — Modelos do banco de dados
 import enum
+import json
 from datetime import datetime, timezone
 
 from sqlalchemy import (
@@ -108,10 +109,23 @@ class VideoTask(Base):
     watermark_url = Column(String(500), nullable=True)
     duration_seconds = Column(Integer, nullable=True)
     error_message = Column(Text, nullable=True)
+    materials_json = Column(Text, nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
     completed_at = Column(DateTime, nullable=True)
 
     user = relationship("User", back_populates="videos")
+
+    @property
+    def materials(self) -> list:
+        """Recursos visuais selecionados (lista JSON guardada em materials_json)."""
+        raw = self.materials_json
+        if not raw:
+            return []
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+        return parsed if isinstance(parsed, list) else []
 
 
 class Payment(Base):

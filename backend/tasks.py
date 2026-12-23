@@ -1,6 +1,7 @@
 # ClipForge IA — Gerenciamento de tarefas de vídeo
+import json
 import uuid
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -51,6 +52,33 @@ def can_create_video(user: User, db: Session) -> tuple[bool, Optional[str]]:
     return True, None
 
 
+def _serialize_materials(materials: Any) -> Optional[str]:
+    """Guarda apenas os campos conhecidos dos recursos visuais escolhidos."""
+    if not materials:
+        return None
+    allowed = (
+        "id",
+        "provider",
+        "media_type",
+        "title",
+        "preview_url",
+        "url",
+        "page_url",
+        "author",
+        "license",
+        "width",
+        "height",
+        "duration",
+    )
+    cleaned: List[Dict[str, Any]] = []
+    for item in list(materials)[:8]:
+        data = item.model_dump() if hasattr(item, "model_dump") else dict(item)
+        entry = {key: data[key] for key in allowed if data.get(key) is not None}
+        if entry.get("preview_url") and entry.get("url"):
+            cleaned.append(entry)
+    return json.dumps(cleaned, ensure_ascii=False) if cleaned else None
+
+
 def create_video_task(
     db: Session,
     user: User,
@@ -91,6 +119,7 @@ def create_video_task(
         video_subject=subject,
         aspect_ratio=data.aspect_ratio,
         watermark_url=data.watermark_url,
+        materials_json=_serialize_materials(getattr(data, "materials", None)),
         status=TaskStatus.PENDING,
         progress=0,
     )

@@ -64,12 +64,12 @@ class Settings(BaseSettings):
     # ou {"starter": {"mpesa": "...", "emola": "..."}, "pack_10": {"mpesa": "..."}}
     PAYSUITE_PAYMENT_LINKS: str = ""
 
-    # --- PayPal (pagamentos internacionais em USD) ---
+    # --- PayPal (pagamentos internacionais em USD — apenas subscrições) ---
     # Credenciais da app REST: https://developer.paypal.com/dashboard/applications
     PAYPAL_CLIENT_ID: str = ""
     PAYPAL_CLIENT_SECRET: str = ""
-    # "sandbox" ou "live"
-    PAYPAL_MODE: str = "sandbox"
+    # "live", "sandbox" ou "auto" (deteta automaticamente qual aceita as credenciais)
+    PAYPAL_MODE: str = "auto"
     # ID do webhook: https://developer.paypal.com/dashboard/webhooks
     # URL do webhook a registar: https://SEU-BACKEND/webhook/paypal
     PAYPAL_WEBHOOK_ID: str = ""
@@ -82,8 +82,21 @@ class Settings(BaseSettings):
     AI_GATEWAY_BASE_URL: str = "https://ai-gateway.vercel.sh/v1"
     AI_GATEWAY_API_KEY: str = ""
     AI_GATEWAY_MODEL: str = "openai/gpt-4o-mini"
-    AI_GATEWAY_TIMEOUT_SECONDS: float = 45.0
+    AI_GATEWAY_TIMEOUT_SECONDS: float = 20.0
     VERCEL_OIDC_TOKEN: str = ""
+
+    # --- NVIDIA API (NIM, compatível com OpenAI) — alternativa de geração de roteiros ---
+    # Chave em https://build.nvidia.com (nvapi-...). Modelo precisa estar disponível na conta.
+    NVIDIA_API_KEY: str = ""
+    NVIDIA_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
+    NVIDIA_MODEL: str = "qwen/qwen4-35b-a3b"
+    NVIDIA_TIMEOUT_SECONDS: float = 50.0
+
+    # --- Bancos de imagens/vídeos gratuitos (recursos visuais para os vídeos) ---
+    # Pexels e Pixabay são opcionais; Openverse e Wikimedia Commons funcionam sem chave.
+    PEXELS_API_KEY: str = ""
+    PIXABAY_API_KEY: str = ""
+    MEDIA_TIMEOUT_SECONDS: float = 10.0
 
     # --- Segurança interna (worker -> API) ---
     INTERNAL_API_KEY: str = ""

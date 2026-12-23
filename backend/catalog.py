@@ -12,6 +12,8 @@ PAYSUITE_METHODS = ("mpesa", "emola")
 PAYSUITE_LINK_METHOD = "link"
 PAYPAL_METHOD = "paypal"
 PURCHASABLE_METHODS = PAYSUITE_METHODS + (PAYPAL_METHOD, PAYSUITE_LINK_METHOD)
+# Métodos expostos na plataforma internacional: apenas PayPal (subscrições).
+PUBLIC_PAYMENT_METHODS = (PAYPAL_METHOD,)
 
 
 def find_hosted_link(

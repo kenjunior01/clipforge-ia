@@ -122,7 +122,11 @@ def create_checkout(
     O valor é sempre derivado do catálogo no servidor — nunca do cliente.
     """
     if method not in PURCHASABLE_METHODS:
-        raise ValueError("Método de pagamento inválido. Use mpesa, emola, paypal ou link.")
+        raise ValueError("Método de pagamento inválido.")
+    if method == PAYPAL_METHOD and purpose != PaymentPurpose.SUBSCRIPTION:
+        raise ValueError(
+            "O PayPal está disponível apenas para pagamentos de subscrição."
+        )
     details = _target_details(purpose, plan, credit_package)
 
     if method == PAYPAL_METHOD:

@@ -411,6 +411,51 @@ details.batch .batch-body { margin-top: 12px; display: grid; gap: 10px; }
 
 .account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
 
+/* ---------- Recursos visuais ---------- */
+.material-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.material-status { display: flex; align-items: center; gap: 8px; }
+.material-status .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--muted); border-right-color: transparent; animation: spin 0.7s linear infinite; }
+.material-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+  margin: 6px 0 4px;
+}
+.material {
+  position: relative; display: block; width: 100%;
+  aspect-ratio: 4 / 3; padding: 0; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg);
+  cursor: pointer; text-align: left;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.material:hover { border-color: var(--line-strong); }
+.material:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.material img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.material .material-meta {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 5px 7px; font-size: 10.5px; line-height: 1.3; color: #F3F7F4;
+  background: linear-gradient(180deg, rgba(5, 12, 9, 0), rgba(5, 12, 9, 0.88));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.material .material-meta strong { color: #FFFFFF; font-weight: 600; }
+.material .material-kind {
+  position: absolute; top: 6px; left: 6px; padding: 2px 6px; border-radius: 5px;
+  font-family: var(--font-mono); font-size: 9.5px; letter-spacing: 0.06em;
+  background: rgba(5, 12, 9, 0.78); color: #FFFFFF;
+}
+.material .material-check {
+  position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.65); background: rgba(5, 12, 9, 0.55); color: var(--brand-ink);
+}
+.material .material-check svg { width: 12px; height: 12px; }
+.material.selected { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand) inset; }
+.material.selected .material-check { background: var(--brand); border-color: var(--brand); }
+.task-materials { display: flex; align-items: center; gap: 5px; margin-top: 10px; flex-wrap: wrap; }
+.task-materials img {
+  width: 44px; height: 32px; object-fit: cover; border-radius: 6px;
+  border: 1px solid var(--line-strong); display: block;
+}
+.task-materials-more { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+
 /* ---------- Responsivo ---------- */
 @media (max-width: 980px) {
   .studio-grid, .credits-layout, .account-grid { grid-template-columns: 1fr; }
@@ -424,6 +469,7 @@ details.batch .batch-body { margin-top: 12px; display: grid; gap: 10px; }
 }
 @media (max-width: 680px) {
   .stats, .pkg-grid { grid-template-columns: 1fr; }
+  .material-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .plan-grid { grid-template-columns: 1fr; }
   .topbar-inner { padding: 10px 14px; gap: 10px; }
   .topbar-right { margin-left: 0; width: 100%; justify-content: space-between; }

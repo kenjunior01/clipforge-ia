@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from credits_model import CreditPackage
 from credits_schema import CreditPackageInfo
@@ -139,6 +139,51 @@ class PaymentOptionsResponse(BaseModel):
     payment_links: Dict[str, Any]
 
 
+# ---------- Recursos visuais (bancos gratuitos: Pexels, Openverse, Wikimedia, Pixabay) ----------
+
+class MaterialItem(BaseModel):
+    id: str = Field(default="", max_length=80)
+    provider: str = Field(default="", max_length=32)
+    media_type: Literal["image", "video"] = "image"
+    title: str = Field(default="", max_length=200)
+    preview_url: str = Field(..., max_length=1000)
+    url: str = Field(..., max_length=1000)
+    page_url: Optional[str] = Field(default=None, max_length=1000)
+    author: Optional[str] = Field(default=None, max_length=120)
+    license: Optional[str] = Field(default=None, max_length=80)
+    width: Optional[int] = Field(default=None, ge=0, le=100000)
+    height: Optional[int] = Field(default=None, ge=0, le=100000)
+    duration: Optional[int] = Field(default=None, ge=0, le=86400)
+
+    @staticmethod
+    def _check_http_url(value: str) -> str:
+        cleaned = str(value or "").strip()
+        if not cleaned.lower().startswith(("https://", "http://")):
+            raise ValueError("URL inválido")
+        return cleaned
+
+    @field_validator("preview_url", "url")
+    @classmethod
+    def _validate_required_url(cls, value: str) -> str:
+        return cls._check_http_url(value)
+
+    @field_validator("page_url")
+    @classmethod
+    def _validate_optional_url(cls, value: Optional[str]) -> Optional[str]:
+        if value is None or value == "":
+            return None
+        return cls._check_http_url(value)
+
+
+class MaterialSearchResponse(BaseModel):
+    query: str
+    media_type: str = "image"
+    results: List[MaterialItem] = Field(default_factory=list)
+    sources: List[str] = Field(default_factory=list)
+    video_available: bool = False
+    notice: Optional[str] = None
+
+
 # ---------- Tarefas de vídeo ----------
 
 class VideoTaskCreate(BaseModel):
@@ -146,6 +191,7 @@ class VideoTaskCreate(BaseModel):
     video_script: Optional[str] = Field(default=None, max_length=20000)
     aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
     watermark_url: Optional[str] = Field(default=None, max_length=1000)
+    materials: List[MaterialItem] = Field(default_factory=list, max_length=8)
 
 
 class VideoTaskResponse(BaseModel):
@@ -163,6 +209,7 @@ class VideoTaskResponse(BaseModel):
     watermark_url: Optional[str]
     duration_seconds: Optional[int]
     error_message: Optional[str]
+    materials: List[MaterialItem] = Field(default_factory=list)
     created_at: datetime
     completed_at: Optional[datetime]
 
@@ -233,3 +280,4 @@ class ScriptGenerateResponse(BaseModel):
 class AIStatusResponse(BaseModel):
     configured: bool
     model: str
+    provider: Optional[str] = None

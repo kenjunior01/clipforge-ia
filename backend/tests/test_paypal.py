@@ -84,14 +84,36 @@ def test_paypal_checkout_provider_error_returns_502(client, fake_paypal):
     headers = register_and_login(client)
     resp = client.post(
         "/payments/checkout",
-        json={"purpose": "credits", "package": "pack_10", "method": "paypal"},
+        json={"purpose": "subscription", "plan": "pro", "method": "paypal"},
         headers=headers,
     )
     assert resp.status_code == 502
     payments = client.get("/payments/me", headers=headers).json()
     assert len(payments) == 1
     assert payments[0]["status"] == "failed"
+    assert client.get("/auth/me", headers=headers).json()["plan"] == "free"
+
+
+def test_paypal_rejects_credits_purchase(client, fake_paypal):
+    headers = register_and_login(client)
+    resp = client.post(
+        "/payments/checkout",
+        json={"purpose": "credits", "package": "pack_10", "method": "paypal"},
+        headers=headers,
+    )
+    assert resp.status_code == 400
+    assert "subscri" in resp.json()["detail"].lower()
+    assert fake_paypal.created == []
+    assert client.get("/payments/me", headers=headers).json() == []
     assert client.get("/credits/balance", headers=headers).json()["balance"] == 10
+
+    purchase = client.post(
+        "/credits/purchase",
+        json={"package": "pack_10", "method": "paypal"},
+        headers=headers,
+    )
+    assert purchase.status_code == 400
+    assert fake_paypal.created == []
 
 
 # ---------------------------------------------------------------------------
@@ -128,26 +150,27 @@ def test_paypal_get_payment_triggers_capture_when_returning_from_checkout(
 ):
     headers = register_and_login(client)
     body = _checkout(
-        client, headers, {"purpose": "credits", "package": "pack_50", "method": "paypal"}
+        client, headers, {"purpose": "subscription", "plan": "starter", "method": "paypal"}
     )
-    assert body["amount_charged"] == 7.2
+    assert body["amount_charged"] == 2.4
     fake_paypal.mark_order(body["provider_payment_id"], "APPROVED")
 
     payment = client.get(f"/payments/{body['payment_id']}", headers=headers)
     assert payment.status_code == 200, payment.text
     assert payment.json()["status"] == "completed"
-    assert client.get("/credits/balance", headers=headers).json()["balance"] == 60
+    assert client.get("/auth/me", headers=headers).json()["plan"] == "starter"
+    assert client.get("/credits/balance", headers=headers).json()["balance"] == 40
 
 
 def test_paypal_voided_order_marks_payment_failed(client, fake_paypal):
     headers = register_and_login(client)
     body = _checkout(
-        client, headers, {"purpose": "credits", "package": "pack_10", "method": "paypal"}
+        client, headers, {"purpose": "subscription", "plan": "starter", "method": "paypal"}
     )
     fake_paypal.mark_order(body["provider_payment_id"], "VOIDED")
     synced = client.post(f"/payments/{body['payment_id']}/sync", headers=headers)
     assert synced.json()["status"] == "failed"
-    assert client.get("/credits/balance", headers=headers).json()["balance"] == 10
+    assert client.get("/auth/me", headers=headers).json()["plan"] == "free"
 
 
 # ---------------------------------------------------------------------------
@@ -173,20 +196,21 @@ def test_paypal_webhook_fulfills_payment(client, fake_paypal):
 def test_paypal_webhook_matches_by_order_id_without_reference(client, fake_paypal):
     headers = register_and_login(client)
     body = _checkout(
-        client, headers, {"purpose": "credits", "package": "pack_10", "method": "paypal"}
+        client, headers, {"purpose": "subscription", "plan": "starter", "method": "paypal"}
     )
     event = {
         "event_type": "PAYMENT.CAPTURE.COMPLETED",
         "resource": {
             "id": "CAP-PP-1",
             "status": "COMPLETED",
-            "amount": {"value": "1.60", "currency_code": "USD"},
+            "amount": {"value": "2.40", "currency_code": "USD"},
             "supplementary_data": {"related_ids": {"order_id": body["provider_payment_id"]}},
         },
     }
     resp = _post_paypal_webhook(client, event)
     assert resp.json()["detail"] == "fulfilled"
-    assert client.get("/credits/balance", headers=headers).json()["balance"] == 20
+    assert client.get("/auth/me", headers=headers).json()["plan"] == "starter"
+    assert client.get("/credits/balance", headers=headers).json()["balance"] == 40
 
 
 def test_paypal_webhook_amount_mismatch_does_not_fulfill(client, fake_paypal):
@@ -254,7 +278,7 @@ def test_paypal_webhook_order_id_mismatch_is_ignored(client, fake_paypal):
 def test_paypal_webhook_denied_capture_marks_payment_failed(client, fake_paypal):
     headers = register_and_login(client)
     body = _checkout(
-        client, headers, {"purpose": "credits", "package": "pack_10", "method": "paypal"}
+        client, headers, {"purpose": "subscription", "plan": "starter", "method": "paypal"}
     )
     event = {
         "event_type": "PAYMENT.CAPTURE.DENIED",
@@ -269,7 +293,7 @@ def test_paypal_webhook_denied_capture_marks_payment_failed(client, fake_paypal)
     assert resp.json()["detail"] == "marked_failed"
     payment = client.get(f"/payments/{body['payment_id']}", headers=headers).json()
     assert payment["status"] == "failed"
-    assert client.get("/credits/balance", headers=headers).json()["balance"] == 10
+    assert client.get("/auth/me", headers=headers).json()["plan"] == "free"
 
 
 # ---------------------------------------------------------------------------
@@ -298,11 +322,12 @@ def test_paypal_return_page_captures_and_fulfills_approved_order(client, fake_pa
 def test_paypal_return_page_shows_pending_for_unapproved_order(client, fake_paypal):
     headers = register_and_login(client)
     body = _checkout(
-        client, headers, {"purpose": "credits", "package": "pack_10", "method": "paypal"}
+        client, headers, {"purpose": "subscription", "plan": "starter", "method": "paypal"}
     )
     page = client.get(f"/pagamento/sucesso?token={body['provider_payment_id']}")
     assert page.status_code == 200
     assert "Pagamento em processamento" in page.text
+    assert client.get("/auth/me", headers=headers).json()["plan"] == "free"
     assert client.get("/credits/balance", headers=headers).json()["balance"] == 10
 
 

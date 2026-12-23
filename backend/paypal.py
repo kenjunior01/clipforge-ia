@@ -13,6 +13,9 @@ from config import settings
 
 logger = logging.getLogger("clipforge.paypal")
 
+LIVE_BASE_URL = "https://api-m.paypal.com"
+SANDBOX_BASE_URL = "https://api-m.sandbox.paypal.com"
+
 
 class PayPalError(Exception):
     def __init__(
@@ -34,15 +37,35 @@ class PayPalClient:
     def __init__(self) -> None:
         self.client_id = settings.PAYPAL_CLIENT_ID or ""
         self.client_secret = settings.PAYPAL_CLIENT_SECRET or ""
-        self.base_url = settings.paypal_api_base_url
+        self.api_override = (settings.PAYPAL_API_BASE_URL or "").strip().rstrip("/")
+        self.mode = (settings.PAYPAL_MODE or "auto").strip().lower()
         self.webhook_id = settings.PAYPAL_WEBHOOK_ID or ""
         self.timeout = settings.PAYPAL_TIMEOUT_SECONDS
         self._token: Optional[str] = None
         self._token_expires_at = 0.0
         self._token_lock = threading.Lock()
+        self._resolved_base: Optional[str] = None
 
     def is_configured(self) -> bool:
         return bool(self.client_id and self.client_secret)
+
+    def _candidate_bases(self) -> list[str]:
+        if self.api_override:
+            return [self.api_override]
+        if self.mode == "live":
+            return [LIVE_BASE_URL]
+        if self.mode == "sandbox":
+            return [SANDBOX_BASE_URL]
+        bases = [LIVE_BASE_URL, SANDBOX_BASE_URL]
+        if self._resolved_base:
+            return [self._resolved_base] + [b for b in bases if b != self._resolved_base]
+        return bases
+
+    @property
+    def base_url(self) -> str:
+        if self._resolved_base:
+            return self._resolved_base
+        return self._candidate_bases()[0]
 
     # ------------------------------------------------------------------
     # OAuth2 (client credentials)
@@ -60,43 +83,63 @@ class PayPalClient:
             now = time.monotonic()
             if not force_refresh and self._token and now < self._token_expires_at:
                 return self._token
-            try:
-                response = requests.post(
-                    f"{self.base_url}/v1/oauth2/token",
-                    data={"grant_type": "client_credentials"},
-                    headers={
-                        "Authorization": self._basic_auth(),
-                        "Content-Type": "application/x-www-form-urlencoded",
-                        "Accept": "application/json",
-                    },
-                    timeout=self.timeout,
+            candidates = self._candidate_bases()
+            last_error: Optional[PayPalError] = None
+            for index, base_url in enumerate(candidates):
+                try:
+                    response = requests.post(
+                        f"{base_url}/v1/oauth2/token",
+                        data={"grant_type": "client_credentials"},
+                        headers={
+                            "Authorization": self._basic_auth(),
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "Accept": "application/json",
+                        },
+                        timeout=self.timeout,
+                    )
+                except requests.RequestException as exc:
+                    raise PayPalError(f"Falha de comunicação com PayPal: {exc}") from exc
+                try:
+                    payload = response.json()
+                except ValueError:
+                    payload = {}
+                if (
+                    response.status_code < 400
+                    and isinstance(payload, dict)
+                    and payload.get("access_token")
+                ):
+                    self._resolved_base = base_url
+                    self._token = str(payload["access_token"])
+                    try:
+                        lifetime = max(60, int(payload.get("expires_in") or 3200) - 60)
+                    except (TypeError, ValueError):
+                        lifetime = 3120
+                    self._token_expires_at = now + lifetime
+                    return self._token
+                error_code = (
+                    payload.get("error") if isinstance(payload, dict) else None
                 )
-            except requests.RequestException as exc:
-                raise PayPalError(f"Falha de comunicação com PayPal: {exc}") from exc
-            try:
-                payload = response.json()
-            except ValueError:
-                payload = {}
-            if (
-                response.status_code >= 400
-                or not isinstance(payload, dict)
-                or not payload.get("access_token")
-            ):
                 message = None
                 if isinstance(payload, dict):
-                    message = payload.get("error_description") or payload.get("error")
-                raise PayPalError(
+                    message = payload.get("error_description") or error_code
+                if error_code == "invalid_client":
+                    message = (
+                        "Credenciais PayPal rejeitadas (invalid_client). "
+                        "Verifique PAYPAL_CLIENT_ID e PAYPAL_CLIENT_SECRET."
+                    )
+                last_error = PayPalError(
                     message or f"PayPal respondeu {response.status_code}",
                     status_code=response.status_code,
                     payload=payload if isinstance(payload, dict) else {},
                 )
-            self._token = str(payload["access_token"])
-            try:
-                lifetime = max(60, int(payload.get("expires_in") or 3200) - 60)
-            except (TypeError, ValueError):
-                lifetime = 3120
-            self._token_expires_at = now + lifetime
-            return self._token
+                # Em modo automático, credenciais live falham em sandbox e vice-versa.
+                if index + 1 < len(candidates) and error_code in (
+                    "invalid_client",
+                    "invalid_grant",
+                ):
+                    continue
+                raise last_error
+            raise last_error or PayPalError("PayPal não configurado")
 
     def _request(
         self,

@@ -14,7 +14,8 @@ JS = r"""
   ];
 
   const PLAN_LABELS = { free: 'Grátis', starter: 'Starter', pro: 'Pro', business: 'Business' };
-  const METHOD_LABELS = { mpesa: 'M-Pesa', emola: 'e-Mola', paypal: 'PayPal', link: 'Link Paysuite' };
+  const METHOD_LABELS = { paypal: 'PayPal', mpesa: 'Pagamento online', emola: 'Pagamento online', link: 'Pagamento online' };
+  const PROVIDER_LABELS = { pexels: 'Pexels', pixabay: 'Pixabay', openverse: 'Openverse', wikimedia: 'Wikimedia Commons' };
   const RATIOS = [
     { id: '9:16', name: 'Vertical', hint: 'Reels · TikTok · Shorts', box: 'v' },
     { id: '16:9', name: 'Horizontal', hint: 'YouTube', box: 'w' },
@@ -61,7 +62,9 @@ JS = r"""
     refresh: SVG_OPEN + '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/></svg>',
     play: SVG_OPEN + '<path d="M7 4.5v15l12-7.5z"/></svg>',
     film: SVG_OPEN + '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
-    spark: SVG_OPEN + '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.8 2.8M14.9 14.9l2.8 2.8M17.7 6.3l-2.8 2.8M9.1 14.9l-2.8 2.8"/></svg>'
+    spark: SVG_OPEN + '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.8 2.8M14.9 14.9l2.8 2.8M17.7 6.3l-2.8 2.8M9.1 14.9l-2.8 2.8"/></svg>',
+    image: SVG_OPEN + '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5-9 9"/></svg>',
+    search: SVG_OPEN + '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>'
   };
   const icon = (name) => ICONS[name] || '';
 
@@ -81,6 +84,10 @@ JS = r"""
     authMode: 'login',
     ratio: '9:16',
     templateId: '',
+    materials: [],
+    materialResults: [],
+    materialNotice: '',
+    materialLoading: '',
     loading: {},
     tracking: null,
     trackerTimer: null,
@@ -99,74 +106,47 @@ JS = r"""
     const s = String(value || '').trim();
     return /^https?:\/\//i.test(s) ? s : '';
   }
-  function fmtMzn(value) {
+  function fmtUsd(value, opts) {
     const num = Number(value);
     if (!isFinite(num)) return '—';
-    return num.toLocaleString('pt-PT', { maximumFractionDigits: 2 }) + ' MT';
-  }
-  function fmtUsd(value) {
-    const num = Number(value);
-    if (!isFinite(num) || num <= 0) return '';
+    const zero = opts && opts.zero;
+    if (num === 0 && !zero) return '';
     return '$' + num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
-  function hostedLinks() {
-    return (state.options && state.options.payment_links) || {};
-  }
-  function hostedLinkFor(key) {
-    const value = hostedLinks()[key];
-    if (typeof value === 'string' && safeUrl(value)) return value;
-    if (value && typeof value === 'object') {
-      const preferred = ['link', 'paysuite', 'default'];
-      for (let i = 0; i < preferred.length; i += 1) {
-        if (typeof value[preferred[i]] === 'string' && safeUrl(value[preferred[i]])) return value[preferred[i]];
-      }
-      const subs = Object.keys(value);
-      for (let i = 0; i < subs.length; i += 1) {
-        if (typeof value[subs[i]] === 'string' && safeUrl(value[subs[i]])) return value[subs[i]];
-      }
-    }
-    return '';
-  }
-  function linkLabel(key) {
-    if (PLAN_LABELS[key]) return 'Assinatura ' + PLAN_LABELS[key];
-    const pkg = packageName(key);
-    if (pkg) return 'Pacote ' + pkg;
-    return METHOD_LABELS[key] || key;
   }
   function paypalEnabled() {
     return !!(state.options && state.options.paypal_configured);
   }
-  function paysuiteEnabled() {
-    return !!(state.options && state.options.paysuite_configured);
-  }
   function itemPaymentButtons(kind, item) {
-    const buttons = [];
-    const idAttr = kind === 'plan' ? `data-plan="${esc(item.id)}"` : `data-package="${esc(item.id)}"`;
-    const action = kind === 'plan' ? 'buy-plan' : 'buy-credits';
-    const size = kind === 'plan' ? ' btn-block' : ' btn-sm';
-    const labelMzn = kind === 'plan' ? 'Pagar com M-Pesa' : 'M-Pesa';
-    const labelEmola = kind === 'plan' ? 'Pagar com e-Mola' : 'e-Mola';
-    const labelLink = kind === 'plan' ? 'Pagar com link Paysuite' : 'Link Paysuite';
-    const hasLink = !!hostedLinkFor(item.id);
-    if (paysuiteEnabled()) {
-      buttons.push(`<button class="btn btn-primary${size}" type="button" data-action="${action}" ${idAttr} data-method="mpesa">${labelMzn}</button>`);
-      buttons.push(`<button class="btn btn-soft${size}" type="button" data-action="${action}" ${idAttr} data-method="emola">${labelEmola}</button>`);
-    } else if (hasLink) {
-      buttons.push(`<button class="btn btn-primary${size}" type="button" data-action="${action}" ${idAttr} data-method="link">${labelLink}</button>`);
-    }
-    if (paysuiteEnabled() && hasLink) {
-      buttons.push(`<button class="btn btn-ghost${size}" type="button" data-action="${action}" ${idAttr} data-method="link">${icon('external')} ${labelLink}</button>`);
-    }
-    if (paypalEnabled()) {
-      const usd = fmtUsd(item.price_usd);
-      const label = kind === 'plan' ? 'Pagar com PayPal' : 'PayPal';
-      buttons.push(`<button class="btn btn-soft${size}" type="button" data-action="${action}" ${idAttr} data-method="paypal">${label}${usd ? ' · ' + esc(usd) : ''}</button>`);
-    }
-    if (!buttons.length) return '';
-    return `<div class="plan-actions">${buttons.join('')}</div>`;
+    if (kind !== 'plan' || !paypalEnabled()) return '';
+    const usd = fmtUsd(item.price_usd);
+    return `<div class="plan-actions">
+      <button class="btn btn-primary btn-block" type="button" data-action="buy-plan" data-plan="${esc(item.id)}" data-method="paypal">Assinar com PayPal${usd ? ' · ' + esc(usd) : ''}</button>
+    </div>`;
   }
   function paymentsReady() {
-    return paysuiteEnabled() || paypalEnabled() || Object.keys(hostedLinks()).length > 0;
+    return paypalEnabled();
+  }
+  function catalogPlanPriceUsd(planId) {
+    const plans = (state.options && state.options.plans) || [];
+    const plan = plans.find((p) => p.id === planId);
+    return plan ? Number(plan.price_usd) : 0;
+  }
+  function catalogPackagePriceUsd(packageId) {
+    const pkg = creditPackages().find((p) => p.id === packageId);
+    return pkg ? Number(pkg.price_usd) : 0;
+  }
+  function paymentAmountUsd(payment) {
+    if (!payment) return '';
+    if (String(payment.currency || '').toUpperCase() === 'USD') {
+      const charged = payment.amount_charged !== null && payment.amount_charged !== undefined
+        ? Number(payment.amount_charged)
+        : Number(payment.amount_mzn);
+      return fmtUsd(charged, { zero: true });
+    }
+    const usd = payment.purpose === 'subscription'
+      ? catalogPlanPriceUsd(payment.plan)
+      : catalogPackagePriceUsd(payment.credit_package);
+    return usd > 0 ? fmtUsd(usd, { zero: true }) : '—';
   }
   function parseDate(iso) {
     if (!iso) return null;
@@ -371,6 +351,10 @@ JS = r"""
     state.tab = 'studio';
     state.ratio = '9:16';
     state.templateId = '';
+    state.materials = [];
+    state.materialResults = [];
+    state.materialNotice = '';
+    state.materialLoading = '';
     stopTrackerTimer();
     stopVideoPolling();
   }
@@ -399,7 +383,7 @@ JS = r"""
     <form data-form="login">
       <div class="field">
         <label for="login-email">Email</label>
-        <input class="input" id="login-email" name="email" type="email" autocomplete="email" required placeholder="voce@exemplo.co.mz">
+        <input class="input" id="login-email" name="email" type="email" autocomplete="email" required placeholder="you@example.com">
       </div>
       <div class="field">
         <label for="login-password">Senha</label>
@@ -418,11 +402,11 @@ JS = r"""
       </div>
       <div class="field">
         <label for="reg-email">Email</label>
-        <input class="input" id="reg-email" name="email" type="email" autocomplete="email" required placeholder="voce@exemplo.co.mz">
+        <input class="input" id="reg-email" name="email" type="email" autocomplete="email" required placeholder="you@example.com">
       </div>
       <div class="field">
-        <label for="reg-phone">Telefone M-Pesa / e-Mola <span class="muted">(opcional)</span></label>
-        <input class="input" id="reg-phone" name="phone" type="tel" autocomplete="tel" maxlength="30" placeholder="+258 84 123 4567">
+        <label for="reg-phone">Telefone <span class="muted">(opcional)</span></label>
+        <input class="input" id="reg-phone" name="phone" type="tel" autocomplete="tel" maxlength="30" placeholder="+1 555 010 0000">
       </div>
       <div class="field">
         <label for="reg-password">Senha</label>
@@ -445,13 +429,13 @@ JS = r"""
       <section class="hero">
         <span class="brand"><span class="mark" aria-hidden="true">C</span><span class="brand-name">ClipForge <span>IA</span></span></span>
         <div class="hero-body">
-          <p class="kicker">Estúdio de vídeo · Maputo</p>
+          <p class="kicker">Estúdio de vídeo com IA</p>
           <h1>Roteiros viram <em>clips</em> verticais.</h1>
-          <p class="lede">Escreva o tema, escolha o formato e acompanhe a fila de renderização. Pague planos e créditos com M-Pesa ou e-Mola, sem sair da plataforma.</p>
+          <p class="lede">Escreva o tema, escolha o formato e acompanhe a fila de renderização. Assinaturas simples e seguras com PayPal, em dólares.</p>
           <ul class="points">
             <li>${icon('check')}<span><strong>10 créditos de boas-vindas</strong> — dá para 5 vídeos no plano Grátis.</span></li>
-            <li>${icon('check')}<span>Pagamentos por <strong>M-Pesa</strong> e <strong>e-Mola</strong> através da Paysuite.</span></li>
-            <li>${icon('check')}<span>Formatos <strong>9:16</strong>, <strong>16:9</strong> e <strong>1:1</strong>, com modelos de roteiro incluídos.</span></li>
+            <li>${icon('check')}<span>Pagamentos internacionais com <strong>PayPal</strong> e preços em <strong>USD</strong>.</span></li>
+            <li>${icon('check')}<span>Recursos visuais gratuitos, roteiros com IA e formatos <strong>9:16</strong>, <strong>16:9</strong> e <strong>1:1</strong>.</span></li>
           </ul>
         </div>
         <div class="formats" aria-hidden="true">
@@ -472,7 +456,7 @@ JS = r"""
           ${notice ? `<p class="alert alert-info mb-3" role="status">${esc(notice)}</p>` : ''}
           <p class="alert alert-error mb-3" id="auth-error" role="alert" hidden></p>
           ${isLogin ? loginFormHtml() : registerFormHtml()}
-          <p class="small muted mt-4">Documentação técnica da API: <a href="/docs">/docs</a></p>
+          <p class="small muted mt-4">Pagamentos processados com segurança pelo PayPal.</p>
         </div>
       </section>
     </div>`;
@@ -621,6 +605,7 @@ JS = r"""
           <span>·</span>
           <span>${esc(fmtDateTime(v.created_at))}</span>
         </div>
+        ${taskMaterialsHtml(v.materials)}
         ${progress}
         ${error}
         <div class="task-actions">
@@ -629,6 +614,97 @@ JS = r"""
         </div>
       </article>`;
     }).join('')}</div>`;
+  }
+
+  function taskMaterialsHtml(materials) {
+    const list = Array.isArray(materials)
+      ? materials.filter((m) => m && safeUrl(m.preview_url))
+      : [];
+    if (!list.length) return '';
+    const thumbs = list.slice(0, 4).map((m) => `<img src="${esc(safeUrl(m.preview_url))}" alt="${esc(m.title || 'Recurso visual')}" loading="lazy" referrerpolicy="no-referrer" title="${esc(PROVIDER_LABELS[m.provider] || m.provider || '')}">`).join('');
+    const more = list.length > 4 ? `<span class="task-materials-more">+${list.length - 4}</span>` : '';
+    return `<div class="task-materials">${thumbs}${more}</div>`;
+  }
+
+  function materialResultsHtml() {
+    if (state.materialLoading) {
+      return `<p class="hint material-status"><span class="spin" aria-hidden="true"></span> A buscar recursos visuais…</p>`;
+    }
+    const results = state.materialResults || [];
+    if (!results.length) {
+      return state.materialNotice ? `<p class="hint material-status">${esc(state.materialNotice)}</p>` : '';
+    }
+    const cards = results.map((item, idx) => {
+      const selected = state.materials.some((m) => m.id === item.id && m.provider === item.provider);
+      const preview = safeUrl(item.preview_url);
+      const provider = PROVIDER_LABELS[item.provider] || item.provider || '';
+      const kind = item.media_type === 'video' ? '<span class="material-kind">VÍDEO</span>' : '';
+      return `<button type="button" class="material${selected ? ' selected' : ''}" data-action="toggle-material" data-index="${idx}" aria-pressed="${selected}" title="${esc(item.title || provider)}">
+        ${preview ? `<img src="${esc(preview)}" alt="${esc(item.title || 'Recurso visual')}" loading="lazy" referrerpolicy="no-referrer">` : ''}
+        ${kind}
+        <span class="material-check" aria-hidden="true">${selected ? icon('check') : ''}</span>
+        <span class="material-meta"><strong>${esc(provider)}</strong>${item.author ? ' · ' + esc(item.author) : ''}</span>
+      </button>`;
+    }).join('');
+    return `<div class="material-grid" role="group" aria-label="Recursos visuais sugeridos">${cards}</div>
+      <p class="hint">${esc(state.materials.length)} de 6 selecionado(s). Toque num recurso para o incluir ou remover do vídeo.</p>`;
+  }
+
+  function syncMaterialResults() {
+    const box = document.getElementById('material-results');
+    if (box) box.innerHTML = materialResultsHtml();
+    const counter = document.getElementById('material-count');
+    if (counter) counter.textContent = state.materials.length ? state.materials.length + ' selecionado(s)' : '';
+  }
+
+  function toggleMaterial(index) {
+    const item = (state.materialResults || [])[index];
+    if (!item) return;
+    const existing = state.materials.findIndex((m) => m.id === item.id && m.provider === item.provider);
+    if (existing >= 0) {
+      state.materials.splice(existing, 1);
+    } else {
+      if (state.materials.length >= 6) {
+        toast('Pode selecionar até 6 recursos visuais por vídeo.', 'info');
+        return;
+      }
+      state.materials.push(item);
+    }
+    syncMaterialResults();
+  }
+
+  async function runMaterialSearch(subject, media, btn) {
+    hideError('v-form-error');
+    if (btn) setBusy(btn, true, 'A buscar…');
+    state.materialLoading = media;
+    state.materialNotice = '';
+    syncMaterialResults();
+    try {
+      const query = 'query=' + encodeURIComponent(subject) + '&media_type=' + encodeURIComponent(media) + '&count=8';
+      const res = await api('/materials/search?' + query);
+      state.materialResults = res.results || [];
+      state.materialNotice = res.notice || '';
+      const found = state.materialResults.length;
+      if (found) toast(found + ' recurso(s) encontrado(s).', 'ok');
+    } catch (err) {
+      state.materialResults = [];
+      state.materialNotice = 'Não foi possível buscar recursos visuais agora. Tente novamente.';
+      toast(err.message, 'error');
+    } finally {
+      state.materialLoading = '';
+      if (btn) setBusy(btn, false);
+      syncMaterialResults();
+    }
+  }
+
+  function handleSearchMaterials(btn, media) {
+    const subjectEl = document.getElementById('video-subject');
+    const subject = subjectEl ? subjectEl.value.trim() : '';
+    if (subject.length < 2) {
+      showError('v-form-error', 'Escreva primeiro o tema do vídeo para buscar recursos visuais.');
+      return;
+    }
+    runMaterialSearch(subject, media === 'video' ? 'video' : 'image', btn);
   }
 
   function viewStudio() {
@@ -647,7 +723,7 @@ JS = r"""
     <div class="page-head">
       <div>
         <h1>Estúdio</h1>
-        <p class="sub">Crie uma tarefa a partir de um tema ou roteiro. A tarefa entra na fila para o worker de renderização.</p>
+        <p class="sub">Crie uma tarefa a partir de um tema ou roteiro. A tarefa entra na fila de renderização.</p>
       </div>
     </div>
     <div class="stats">
@@ -662,7 +738,7 @@ JS = r"""
         <form data-form="video">
           <div class="field">
             <label for="video-subject">Tema do vídeo</label>
-            <input class="input" id="video-subject" name="video_subject" type="text" maxlength="500" placeholder="Ex.: Como poupar energia em Maputo">
+            <input class="input" id="video-subject" name="video_subject" type="text" maxlength="500" placeholder="Ex.: Como poupar energia em casa">
           </div>
           <div class="field">
             <div class="field-head">
@@ -694,6 +770,17 @@ JS = r"""
               </div>
               <button class="btn btn-soft" type="button" data-action="apply-template">Aplicar</button>
             </div>
+          </div>
+          <div class="field">
+            <div class="field-head">
+              <span class="label">Recursos visuais <span class="muted">(opcional · gratuitos)</span></span>
+              <div class="material-tools">
+                <button class="btn btn-soft btn-sm" type="button" data-action="search-materials" data-media="image">${icon('image')} Sugerir imagens</button>
+                <button class="btn btn-ghost btn-sm" type="button" data-action="search-materials" data-media="video">${icon('film')} Vídeos</button>
+              </div>
+            </div>
+            <p class="hint">Busque imagens e vídeos gratuitos (Pexels, Openverse, Wikimedia Commons) para acompanhar o seu vídeo. <span id="material-count">${state.materials.length ? esc(state.materials.length + ' selecionado(s)') : ''}</span></p>
+            <div id="material-results">${materialResultsHtml()}</div>
           </div>
           <div class="cost-line">
             <span>${costText}</span>
@@ -736,13 +823,17 @@ JS = r"""
         body: {
           video_subject: subject || null,
           video_script: script || null,
-          aspect_ratio: state.ratio
+          aspect_ratio: state.ratio,
+          materials: state.materials
         }
       });
       await refreshCore();
       state.videos = await api('/users/me/videos');
       toast('Tarefa criada e colocada na fila.', 'ok');
       state.templateId = '';
+      state.materials = [];
+      state.materialResults = [];
+      state.materialNotice = '';
       renderTopbar();
       renderView();
       schedulePolling();
@@ -804,6 +895,7 @@ JS = r"""
         }
       }
       toast('Roteiro gerado com IA e preenchido no formulário.', 'ok');
+      runMaterialSearch(subject, 'image', null);
     } catch (err) {
       showError('v-form-error', err.message);
     } finally {
@@ -877,35 +969,9 @@ JS = r"""
   // ---------------------------------------------------------------------------
   // Planos
   // ---------------------------------------------------------------------------
-  function renderPaymentLinks() {
-    const raw = (state.options && state.options.payment_links) || {};
-    const entries = [];
-    Object.keys(raw).forEach((key) => {
-      const value = raw[key];
-      if (typeof value === 'string' && safeUrl(value)) {
-        entries.push({ label: linkLabel(key), url: value });
-      } else if (value && typeof value === 'object') {
-        Object.keys(value).forEach((sub) => {
-          if (typeof value[sub] === 'string' && safeUrl(value[sub])) {
-            entries.push({ label: linkLabel(key) + ' · ' + (METHOD_LABELS[sub] || sub), url: value[sub] });
-          }
-        });
-      }
-    });
-    if (!entries.length) return '';
-    return `
-    <section class="card mb-4">
-      <div class="card-head"><h2>Links de pagamento</h2><span class="mono">DO PAINEL PAYSUITE</span></div>
-      <div class="pay-actions">
-        ${entries.map((e) => `<a class="btn btn-ghost btn-sm" href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">${esc(e.label)} ${icon('external')}</a>`).join('')}
-      </div>
-    </section>`;
-  }
-
   function planCardHtml(plan) {
     const isCurrent = state.user.plan === plan.id;
-    const isFree = plan.id === 'free';
-    const paid = plan.price_mzn > 0;
+    const paid = Number(plan.price_usd) > 0;
     const videos = plan.videos_per_month === -1 ? 'Ilimitado' : plan.videos_per_month + ' por mês';
     const minutes = plan.max_duration_seconds >= 60
       ? (plan.max_duration_seconds / 60) + ' min'
@@ -913,15 +979,16 @@ JS = r"""
     const features = (plan.features || []).map((f) => `<li>${icon('check')}<span>${esc(FEATURE_LABELS[f] || f)}</span></li>`).join('');
     const paymentButtons = paid ? itemPaymentButtons('plan', plan) : '';
     const actions = paid
-      ? (paymentButtons || `<p class="small muted">Pagamento online ainda não configurado para este plano.</p>`)
+      ? (paymentButtons || `<p class="small muted">Pagamento com PayPal temporariamente indisponível.</p>`)
       : `<p class="small muted">Plano de entrada, incluído automaticamente.</p>`;
+    const price = paid ? fmtUsd(plan.price_usd, { zero: true }) : '$0';
     return `
     <article class="plan ${isCurrent ? 'current' : ''}">
       <div class="plan-top">
         <span class="plan-name">${esc(plan.name)}</span>
         ${isCurrent ? `<span class="badge badge-brand">Plano atual</span>` : ''}
       </div>
-      <div class="plan-price">${esc(fmtMzn(plan.price_mzn))}${paid ? '<small>por 30 dias</small>' : '<small>para sempre</small>'}</div>
+      <div class="plan-price">${esc(price)}${paid ? '<small>por 30 dias · USD</small>' : '<small>para sempre</small>'}</div>
       <div class="plan-meta">
         <span>Vídeos: <strong>${esc(videos)}</strong></span>
         <span>Duração máx.: <strong>${esc(minutes)}</strong></span>
@@ -938,12 +1005,11 @@ JS = r"""
     <div class="page-head">
       <div>
         <h1>Planos</h1>
-        <p class="sub">Assinaturas de 30 dias. O plano é ativado assim que o pagamento é confirmado — M-Pesa e e-Mola (Paysuite), link Paysuite ou PayPal.</p>
+        <p class="sub">Assinaturas de 30 dias em dólares (USD). O plano é ativado automaticamente assim que o pagamento no PayPal é confirmado.</p>
       </div>
     </div>
     <div id="tracker-slot">${trackerHtml()}</div>
-    ${paymentsReady() ? '' : `<p class="alert alert-info mb-4">Pagamentos online indisponíveis neste ambiente: configure <code>PAYSUITE_API_TOKEN</code>, <code>PAYPAL_CLIENT_ID</code>/<code>PAYPAL_CLIENT_SECRET</code> ou um link Paysuite. Pode continuar a testar o estúdio, os créditos e o histórico.</p>`}
-    ${renderPaymentLinks()}
+    ${paymentsReady() ? '' : `<p class="alert alert-info mb-4">Os pagamentos com PayPal estão temporariamente indisponíveis. Pode continuar a explorar o estúdio e o seu histórico.</p>`}
     <div class="plan-grid">${plans.map(planCardHtml).join('')}</div>`;
   }
 
@@ -969,7 +1035,6 @@ JS = r"""
 
   function viewCredits() {
     const balance = state.balance ? state.balance.balance : 0;
-    const packages = creditPackages();
     const unit = state.cost ? state.cost.cost_credits : null;
     const planLabel = PLAN_LABELS[state.user.plan] || state.user.plan;
     let costLine = '';
@@ -983,7 +1048,7 @@ JS = r"""
     <div class="page-head">
       <div>
         <h1>Créditos</h1>
-        <p class="sub">Compre pacotes avulsos para gerar vídeos sem mudar de plano. Os créditos entram apenas após a confirmação do pagamento.</p>
+        <p class="sub">Os créditos fazem parte da sua subscrição: cada plano inclui créditos mensais e os novos membros recebem créditos de boas-vindas.</p>
       </div>
     </div>
     <div id="tracker-slot">${trackerHtml()}</div>
@@ -1001,21 +1066,14 @@ JS = r"""
         </section>
       </div>
       <section class="card">
-        <div class="card-head"><h2>Pacotes de créditos</h2><span class="mono">PAGAMENTO ÚNICO</span></div>
-        <div class="pkg-grid">
-          ${packages.map((p) => {
-            const buttons = itemPaymentButtons('credits', p);
-            return `
-            <div class="pkg">
-              <span class="pkg-name">${esc(p.name)}</span>
-              <span class="pkg-price">${esc(fmtMzn(p.price_mzn))}</span>
-              <div class="pkg-actions">
-                ${buttons || '<span class="small muted">Pagamento online indisponível.</span>'}
-              </div>
-            </div>`;
-          }).join('')}
-        </div>
-        ${paymentsReady() ? '' : `<p class="alert alert-info mt-4 mb-0">Pagamentos online indisponíveis neste ambiente: configure <code>PAYSUITE_API_TOKEN</code>, PayPal ou um link Paysuite por pacote.</p>`}
+        <div class="card-head"><h2>Obter mais créditos</h2><span class="mono">PLANOS</span></div>
+        <p class="small muted">Os créditos são incluídos automaticamente em cada subscrição ativada via PayPal. Escolha o plano que melhor se adapta ao seu ritmo de produção.</p>
+        <ul class="features mt-4">
+          <li>${icon('check')}<span><strong>Starter</strong> — 30 créditos por mês.</span></li>
+          <li>${icon('check')}<span><strong>Pro</strong> — 100 créditos por mês e mais recursos.</span></li>
+          <li>${icon('check')}<span><strong>Business</strong> — vídeos ilimitados sem consumir créditos.</span></li>
+        </ul>
+        <div class="mt-4"><button class="btn btn-primary" type="button" data-action="switch-tab" data-tab="plans">Ver planos</button></div>
       </section>
     </div>`;
   }
@@ -1035,7 +1093,7 @@ JS = r"""
       </div>
       <div class="pay-meta">
         <span>REF ${esc(p.reference)}</span>
-        <span>${esc(fmtMzn(p.amount_mzn))}</span>
+        <span>${esc(paymentAmountUsd(p))}</span>
         <span>${esc(METHOD_LABELS[p.method] || p.method)}</span>
         <span>${esc(fmtDateTime(p.created_at))}</span>
       </div>
@@ -1053,14 +1111,14 @@ JS = r"""
     <div class="page-head">
       <div>
         <h1>Pagamentos</h1>
-        <p class="sub">Histórico de checkouts M-Pesa, e-Mola, link Paysuite e PayPal. Um pagamento pendente pode ser sincronizado a qualquer momento.</p>
+        <p class="sub">Histórico das suas subscrições pagas com PayPal. Um pagamento pendente é confirmado automaticamente após a aprovação no PayPal.</p>
       </div>
       <button class="btn btn-ghost" type="button" data-action="refresh-payments">${icon('refresh')} Atualizar</button>
     </div>
     <div id="tracker-slot">${trackerHtml()}</div>
     ${list.length
       ? `<div class="pay-list">${list.map(paymentCardHtml).join('')}</div>`
-      : `<div class="empty"><strong>Sem pagamentos</strong>Quando comprar um plano ou um pacote de créditos, o registo aparece aqui.</div>`}`;
+      : `<div class="empty"><strong>Sem pagamentos</strong>Quando subscrever um plano, o registo aparece aqui.</div>`}`;
   }
 
   function trackerHtml() {
@@ -1069,23 +1127,18 @@ JS = r"""
     const st = PAY_STATUS[t.status] || { label: t.status, cls: '' };
     const pending = t.status === 'pending';
     const url = safeUrl(t.checkout_url);
-    let pendingMessage = 'Se já pagou no telemóvel, a confirmação chega automaticamente. Esta página verifica o estado a cada 4 segundos.';
-    if (t.method === 'link') {
-      pendingMessage = 'Conclua o pagamento na página da Paysuite. A confirmação é feita pela nossa equipa depois de o pagamento ser verificado.';
-    } else if (t.method === 'paypal') {
-      pendingMessage = 'Conclua o pagamento na janela do PayPal. Assim que aprovar, a confirmação chega automaticamente — esta página verifica o estado a cada 4 segundos.';
-    }
+    const pendingMessage = 'Conclua o pagamento na janela do PayPal. Assim que aprovar, a confirmação chega automaticamente — esta página verifica o estado a cada 4 segundos.';
     const message = pending
       ? pendingMessage
       : t.status === 'completed'
-        ? 'Pagamento confirmado. O seu plano ou os seus créditos já foram atualizados.'
+        ? 'Pagamento confirmado. A sua subscrição já está ativa.'
         : 'O pagamento não foi concluído. Pode fechar e tentar novamente.';
     return `
     <section class="card tracker mb-4" aria-live="polite">
       <div class="tracker-head">
         <div>
           <h2>Acompanhamento do pagamento</h2>
-          <p class="mono">${esc(t.label)} · REF ${esc(t.reference)} · ${esc(fmtMzn(t.amount_mzn))} · ${esc(METHOD_LABELS[t.method] || t.method || '')}</p>
+          <p class="mono">${esc(t.label)} · REF ${esc(t.reference)} · ${esc(t.amount_display || '—')} · ${esc(METHOD_LABELS[t.method] || t.method || '')}</p>
         </div>
         <span class="badge ${st.cls}">${esc(st.label)}</span>
       </div>
@@ -1120,7 +1173,7 @@ JS = r"""
   async function finishTracking(notify) {
     stopTrackerTimer();
     if (state.tracking) state.tracking.status = 'completed';
-    if (notify) toast('Pagamento confirmado — plano e créditos atualizados.', 'ok');
+    if (notify) toast('Pagamento confirmado — subscrição atualizada.', 'ok');
     try {
       await refreshCore();
     } catch (err) {
@@ -1177,7 +1230,7 @@ JS = r"""
         updateTrackerSlot();
         return;
       }
-      toast('Ainda pendente. Confirme o pagamento no telemóvel e tente novamente.', 'info');
+      toast('Ainda pendente. Conclua o pagamento no PayPal e tente novamente.', 'info');
       updateTrackerSlot();
     } catch (err) {
       toast(err.message, 'error');
@@ -1201,18 +1254,23 @@ JS = r"""
       }
       const label = payload.purpose === 'subscription'
         ? 'Assinatura ' + (PLAN_LABELS[payload.plan] || payload.plan)
-        : 'Pacote ' + (packageName(payload.package) || 'de créditos');
+        : 'Créditos';
+      const charged = res.amount_charged !== null && res.amount_charged !== undefined
+        ? res.amount_charged
+        : res.amount_mzn;
       state.tracking = {
         id: res.payment_id,
         reference: res.reference,
-        amount_mzn: res.amount_mzn,
+        amount_display: String(res.currency || '').toUpperCase() === 'USD'
+          ? fmtUsd(charged, { zero: true })
+          : paymentAmountUsd({ purpose: payload.purpose, plan: payload.plan, credit_package: payload.package, currency: res.currency, amount_charged: res.amount_charged, amount_mzn: res.amount_mzn }),
         status: res.status,
         checkout_url: res.checkout_url,
         method: res.method,
         label: label
       };
       startTracker();
-      toast('Checkout criado. Conclua o pagamento na nova aba.', 'ok');
+      toast('Pagamento iniciado. Conclua a subscrição na janela do PayPal.', 'ok');
       renderTopbar();
       renderView();
     } catch (err) {
@@ -1245,7 +1303,7 @@ JS = r"""
     state.tracking = {
       id: payment.id,
       reference: payment.reference,
-      amount_mzn: payment.amount_mzn,
+      amount_display: paymentAmountUsd(payment),
       status: payment.status,
       checkout_url: payment.checkout_url,
       method: payment.method,
@@ -1297,7 +1355,7 @@ JS = r"""
           <dt>Créditos</dt><dd>${state.balance ? esc(state.balance.balance) : '–'}</dd>
           <dt>Custo por vídeo</dt><dd>${esc(cost)}</dd>
         </dl>
-        <p class="small muted mt-4">Precisa de integrar a API? Consulte a <a href="/docs">documentação</a>.</p>
+        <p class="small muted mt-4">Precisa de ajuda? Contacte o suporte da ClipForge IA.</p>
       </section>
     </div>`;
   }
@@ -1377,6 +1435,8 @@ JS = r"""
     }
     if (action === 'apply-template') { handleApplyTemplate(el); return; }
     if (action === 'generate-script') { handleGenerateScript(el); return; }
+    if (action === 'search-materials') { handleSearchMaterials(el, el.dataset.media); return; }
+    if (action === 'toggle-material') { toggleMaterial(Number(el.dataset.index)); return; }
     if (action === 'buy-plan') { handleCheckout(el, { purpose: 'subscription', plan: el.dataset.plan, method: el.dataset.method }); return; }
     if (action === 'buy-credits') { handleCheckout(el, { purpose: 'credits', package: el.dataset.package, method: el.dataset.method }); return; }
     if (action === 'delete-video') { handleDeleteVideo(el); return; }

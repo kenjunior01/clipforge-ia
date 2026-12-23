@@ -247,3 +247,52 @@ def test_templates_endpoints(client):
         headers=headers,
     )
     assert missing.status_code == 404
+
+
+def test_create_video_persists_selected_materials(client):
+    headers = register_and_login(client)
+    material = {
+        "id": "openverse-1",
+        "provider": "openverse",
+        "media_type": "image",
+        "title": "Cidade ao anoitecer",
+        "preview_url": "https://cdn.example.com/thumb.jpg",
+        "url": "https://cdn.example.com/full.jpg",
+        "page_url": "https://openverse.example.com/item/1",
+        "author": "Ana",
+        "license": "CC BY 4.0",
+        "width": 1200,
+        "height": 800,
+    }
+    resp = client.post(
+        "/videos",
+        json={"video_subject": "Cidade inteligente", "materials": [material]},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    task = resp.json()
+    assert len(task["materials"]) == 1
+    assert task["materials"][0]["provider"] == "openverse"
+    assert task["materials"][0]["url"] == "https://cdn.example.com/full.jpg"
+
+    listed = client.get("/users/me/videos", headers=headers).json()
+    assert listed[0]["materials"][0]["preview_url"] == "https://cdn.example.com/thumb.jpg"
+
+
+def test_create_video_rejects_invalid_material_url(client):
+    headers = register_and_login(client)
+    resp = client.post(
+        "/videos",
+        json={
+            "video_subject": "Teste",
+            "materials": [
+                {
+                    "preview_url": "javascript:alert(1)",
+                    "url": "https://cdn.example.com/a.jpg",
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 422
+    assert client.get("/credits/balance", headers=headers).json()["balance"] == 10
