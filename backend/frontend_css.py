@@ -153,6 +153,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 
 .field-row { display: flex; gap: 10px; align-items: flex-end; }
 .field-row .field { flex: 1; margin-bottom: 0; }
+.field-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
 /* ---------- Botões ---------- */
 .btn {

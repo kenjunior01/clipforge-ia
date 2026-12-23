@@ -1,5 +1,5 @@
 # ClipForge IA — Conexão com banco de dados
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from config import settings
@@ -25,6 +25,29 @@ Base = declarative_base()
 _schema_initialized = False
 
 
+def _apply_additive_migrations() -> None:
+    """Adiciona colunas/índices novos em tabelas já existentes (create_all não altera)."""
+    inspector = inspect(engine)
+    if "payments" not in inspector.get_table_names():
+        return
+    existing = {column["name"] for column in inspector.get_columns("payments")}
+    additions = {
+        "provider": "VARCHAR(20) NOT NULL DEFAULT 'paysuite'",
+        "amount_charged": "FLOAT",
+        "provider_payment_id": "VARCHAR(64)",
+    }
+    with engine.begin() as conn:
+        for column, ddl in additions.items():
+            if column not in existing:
+                conn.execute(text(f"ALTER TABLE payments ADD COLUMN {column} {ddl}"))
+        conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_payments_provider_payment_id "
+                "ON payments (provider_payment_id)"
+            )
+        )
+
+
 def init_db() -> None:
     """Cria as tabelas na primeira utilização (idempotente)."""
     global _schema_initialized
@@ -33,6 +56,7 @@ def init_db() -> None:
     import models  # noqa: F401  — registra os modelos no metadata antes do create_all
 
     Base.metadata.create_all(bind=engine)
+    _apply_additive_migrations()
     _schema_initialized = True
 
 

@@ -8,10 +8,21 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_SECRET_KEY = "change-me-in-production"
 
+# Link de pagamento alojado na Paysuite para a assinatura Pro (350 MT).
+# Pode ser substituído/ampliado via PAYSUITE_PAYMENT_LINKS (JSON).
+DEFAULT_HOSTED_PAYMENT_LINKS: Dict[str, Any] = {
+    "pro": "https://paysuite.tech/l/k0h9kj54dfx4",
+}
+
 
 class Settings(BaseSettings):
+    # O .env local tem prioridade nos defaults de desenvolvimento; o ficheiro do
+    # projeto (../.env.development.local) traz as credenciais das integrações
+    # Neon / AI Gateway injetadas pela Vercel no preview.
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=(".env", "../.env.development.local"),
+        env_file_encoding="utf-8",
+        extra="ignore",
     )
 
     # --- App ---
@@ -53,6 +64,27 @@ class Settings(BaseSettings):
     # ou {"starter": {"mpesa": "...", "emola": "..."}, "pack_10": {"mpesa": "..."}}
     PAYSUITE_PAYMENT_LINKS: str = ""
 
+    # --- PayPal (pagamentos internacionais em USD) ---
+    # Credenciais da app REST: https://developer.paypal.com/dashboard/applications
+    PAYPAL_CLIENT_ID: str = ""
+    PAYPAL_CLIENT_SECRET: str = ""
+    # "sandbox" ou "live"
+    PAYPAL_MODE: str = "sandbox"
+    # ID do webhook: https://developer.paypal.com/dashboard/webhooks
+    # URL do webhook a registar: https://SEU-BACKEND/webhook/paypal
+    PAYPAL_WEBHOOK_ID: str = ""
+    # Override opcional da API (proxy interno ou testes). Vazio usa sandbox/live.
+    PAYPAL_API_BASE_URL: str = ""
+    PAYPAL_TIMEOUT_SECONDS: float = 20.0
+
+    # --- Vercel AI Gateway (geração de roteiros com IA) ---
+    # No preview e na Vercel a autenticação é automática via token OIDC.
+    AI_GATEWAY_BASE_URL: str = "https://ai-gateway.vercel.sh/v1"
+    AI_GATEWAY_API_KEY: str = ""
+    AI_GATEWAY_MODEL: str = "openai/gpt-4o-mini"
+    AI_GATEWAY_TIMEOUT_SECONDS: float = 45.0
+    VERCEL_OIDC_TOKEN: str = ""
+
     # --- Segurança interna (worker -> API) ---
     INTERNAL_API_KEY: str = ""
 
@@ -73,15 +105,26 @@ class Settings(BaseSettings):
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
 
     @property
+    def paypal_api_base_url(self) -> str:
+        override = (self.PAYPAL_API_BASE_URL or "").strip().rstrip("/")
+        if override:
+            return override
+        if (self.PAYPAL_MODE or "").strip().lower() == "live":
+            return "https://api-m.paypal.com"
+        return "https://api-m.sandbox.paypal.com"
+
+    @property
     def paysuite_payment_links(self) -> Dict[str, Any]:
+        merged: Dict[str, Any] = dict(DEFAULT_HOSTED_PAYMENT_LINKS)
         raw = (self.PAYSUITE_PAYMENT_LINKS or "").strip()
-        if not raw:
-            return {}
-        try:
-            parsed = json.loads(raw)
-        except ValueError:
-            return {}
-        return parsed if isinstance(parsed, dict) else {}
+        if raw:
+            try:
+                parsed = json.loads(raw)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                merged.update(parsed)
+        return merged
 
 
 settings = Settings()

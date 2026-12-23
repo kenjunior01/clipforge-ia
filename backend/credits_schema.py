@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 from credits_model import CreditPackage, CreditTransactionType
 
-PaymentMethod = Literal["mpesa", "emola"]
+PaymentMethod = Literal["mpesa", "emola", "paypal", "link"]
 
 
 class CreditBalanceResponse(BaseModel):

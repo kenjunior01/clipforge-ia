@@ -162,32 +162,72 @@ curl -X POST http://localhost:8000/videos \
 
 ---
 
-## 💳 Pagamentos (Paysuite — M-Pesa / eMola)
+## 💳 Pagamentos
+
+O valor de cada checkout é sempre calculado no servidor a partir de `catalog.py`; o plano ou os créditos só são entregues depois de o pagamento ser confirmado (uma única vez).
 
 | Endpoint | Método | Descrição |
 |----------|--------|-----------|
-| `/payments/create` | POST | Criar solicitação de pagamento móvel |
-| `/payments/{id}` | GET | Consultar pagamento |
-| `/webhook/paysuite` | POST | Webhook do Paysuite (confirmação automática) |
+| `/payments/options` | GET | Planos, pacotes, métodos disponíveis e links de pagamento |
+| `/payments/checkout` | POST | Checkout para plano ou créditos (`method`: `mpesa`, `emola`, `paypal` ou `link`) |
+| `/payments/me` | GET | Histórico de pagamentos do utilizador |
+| `/payments/{id}` | GET | Consultar pagamento (sincroniza com o provider se estiver pendente) |
+| `/payments/{id}/sync` | POST | Forçar sincronização/captura no provider |
+| `/payments/links` | POST | Criar um link Paysuite pela API (requer `PAYSUITE_API_TOKEN`) |
+| `/webhook/paysuite` | POST | Webhook Paysuite (`X-Signature` = HMAC-SHA256 do corpo) |
+| `/webhook/paypal` | POST | Webhook PayPal (assinatura verificada na API oficial) |
+| `/internal/payments/{id}/confirm` | POST | Confirmar manualmente um pagamento pendente (`X-Internal-API-Key`) |
 
-### Criar pagamento
+### Métodos suportados
+
+- **M-Pesa / e-Mola (Paysuite)** — checkout dinâmico pela API Paysuite (`PAYSUITE_API_TOKEN`) e confirmação automática por webhook ou sincronização.
+- **Link Paysuite (`link`)** — usa um link de pagamento alojado criado no painel da Paysuite, indexado pelo id do plano/pacote em `PAYSUITE_PAYMENT_LINKS` (por omissão a assinatura **Pro** usa `https://paysuite.tech/l/k0h9kj54dfx4`). Sem token da API, os botões M-Pesa/e-Mola usam automaticamente este link quando existe um para o item. Como o link alojado não tem confirmação automática, o pagamento é confirmado pela equipa com:
+
 ```bash
-curl -X POST http://localhost:8000/payments/create \
+curl -X POST https://SEU-BACKEND/internal/payments/1/confirm \
+  -H "X-Internal-API-Key: $INTERNAL_API_KEY"
+```
+
+- **PayPal (`paypal`)** — pedidos Orders v2 em USD (`price_usd`), aprovação no PayPal, captura automática na sincronização (`GET /payments/{id}` ou `POST /payments/{id}/sync`) e confirmação por webhook `PAYMENT.CAPTURE.COMPLETED`. Requer `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` e `PAYPAL_WEBHOOK_ID`.
+
+### Checkout
+```bash
+curl -X POST http://localhost:8000/payments/checkout \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
-  -d '{
-    "amount_mzn": 150,
-    "operator": "m-pesa",
-    "phone": "+258821234567",
-    "description": "Plano Starter ClipForge IA"
-  }'
+  -d '{"purpose": "subscription", "plan": "pro", "method": "link"}'
 ```
 
-### Configurar webhook no Paysuite
-Na dashboard do Paysuite, aponte o webhook para:
+### Webhooks
+Configure na dashboard da Paysuite e do PayPal:
 ```
 https://seu-dominio.com/webhook/paysuite
+https://seu-dominio.com/webhook/paypal
 ```
+
+---
+
+## 🤖 Geração de roteiro com IA (Vercel AI Gateway)
+
+| Endpoint | Método | Descrição |
+|----------|--------|-----------|
+| `/ai/status` | GET | Indica se a geração com IA está configurada e qual o modelo |
+| `/ai/script` | POST | Gera título, gancho, cenas, roteiro e hashtags a partir do tema |
+
+A autenticação no Gateway é feita com o token OIDC da Vercel (`VERCEL_OIDC_TOKEN`, automático no preview e em deploys) ou `AI_GATEWAY_API_KEY` fora da Vercel. O modelo predefinido é `openai/gpt-4o-mini` (`AI_GATEWAY_MODEL`). No estúdio da aplicação o botão **Gerar roteiro com IA** preenche o roteiro do formulário.
+
+```bash
+curl -X POST http://localhost:8000/ai/script \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"subject": "Como poupar energia em casa", "aspect_ratio": "9:16"}'
+```
+
+---
+
+## 🗄️ Base de dados (Neon Postgres)
+
+Em produção/preview a integração **Neon** injeta `DATABASE_URL`/`POSTGRES_URL` e o backend usa esse Postgres automaticamente (o schema é criado no arranque). Em desenvolvimento local sem essas variáveis é usado SQLite (`DATABASE_URL=sqlite:///./clipforge_local.db`). O `config.py` lê `backend/.env` e, como fallback, `../.env.development.local`.
 
 ---
 

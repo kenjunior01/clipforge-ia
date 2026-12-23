@@ -125,12 +125,22 @@ class Payment(Base):
     plan = Column(Enum(Plan), nullable=True)  # preenchido quando purpose=subscription
     credit_package = Column(Enum(CreditPackage), nullable=True)  # purpose=credits
     amount_mzn = Column(Float, nullable=False)
+    # Valor efetivamente cobrado pelo provider, na moeda `currency`
+    # (MZN via Paysuite; USD via PayPal). Nulo em registos antigos -> usa amount_mzn.
+    amount_charged = Column(Float, nullable=True)
     currency = Column(String(10), default="MZN", nullable=False)
-    method = Column(String(20), nullable=False)  # mpesa | emola
+    provider = Column(
+        String(20), default="paysuite", server_default="paysuite", nullable=False
+    )  # paysuite | paypal
+    method = Column(String(20), nullable=False)  # mpesa | emola | paypal
     phone = Column(String(50), nullable=True)
     # Nossa referência (ASCII alfanumérica, <= 50) enviada à Paysuite
     reference = Column(String(64), unique=True, index=True, nullable=False)
     paysuite_payment_id = Column(String(64), unique=True, index=True, nullable=True)
+    # ID do pedido PayPal (Orders v2)
+    provider_payment_id = Column(
+        String(64), unique=True, index=True, nullable=True
+    )
     checkout_url = Column(String(1000), nullable=True)
     status = Column(
         Enum(PaymentStatus), default=PaymentStatus.PENDING, nullable=False, index=True

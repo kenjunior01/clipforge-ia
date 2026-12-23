@@ -471,8 +471,13 @@ def test_payment_options_lists_catalog_and_dashboard_links(client, monkeypatch):
         '{"mpesa": "https://paysuite.tech/l/abc", "emola": "https://paysuite.tech/l/def"}',
     )
     options = client.get("/payments/options").json()
-    assert options["methods"] == ["mpesa", "emola"]
+    assert options["methods"] == ["mpesa", "emola", "paypal", "link"]
     assert options["paysuite_configured"] is True
+    assert options["paypal_configured"] is True
     assert [p["id"] for p in options["plans"]] == ["free", "starter", "pro", "business"]
     assert len(options["credit_packages"]) == 3
     assert options["payment_links"]["mpesa"] == "https://paysuite.tech/l/abc"
+    # O link alojado da assinatura Pro está disponível por omissão.
+    assert options["payment_links"]["pro"] == "https://paysuite.tech/l/k0h9kj54dfx4"
+    pro = [p for p in options["plans"] if p["id"] == "pro"][0]
+    assert pro["price_usd"] == 5.6

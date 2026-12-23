@@ -8,7 +8,7 @@ from credits_model import CreditPackage
 from credits_schema import CreditPackageInfo
 from models import PaymentPurpose, PaymentStatus, Plan, TaskStatus
 
-PaymentMethod = Literal["mpesa", "emola"]
+PaymentMethod = Literal["mpesa", "emola", "paypal", "link"]
 
 
 # ---------- Usuários ----------
@@ -50,6 +50,7 @@ class PlanInfo(BaseModel):
     id: Plan
     name: str
     price_mzn: int
+    price_usd: float = 0
     videos_per_month: int
     max_duration_seconds: int
     monthly_credits: int = 0
@@ -77,11 +78,14 @@ class CheckoutResponse(BaseModel):
     plan: Optional[Plan] = None
     credit_package: Optional[CreditPackage] = None
     amount_mzn: float
+    amount_charged: Optional[float] = None
     currency: str = "MZN"
+    provider: str = "paysuite"
     method: str
     status: PaymentStatus
     checkout_url: Optional[str] = None
     paysuite_payment_id: Optional[str] = None
+    provider_payment_id: Optional[str] = None
     created_at: datetime
 
 
@@ -93,11 +97,14 @@ class PaymentResponse(BaseModel):
     plan: Optional[Plan]
     credit_package: Optional[CreditPackage]
     amount_mzn: float
+    amount_charged: Optional[float] = None
     currency: str
+    provider: str = "paysuite"
     method: str
     phone: Optional[str]
     reference: str
     paysuite_payment_id: Optional[str]
+    provider_payment_id: Optional[str] = None
     checkout_url: Optional[str]
     status: PaymentStatus
     description: Optional[str]
@@ -125,6 +132,7 @@ class PaymentLinkResponse(BaseModel):
 
 class PaymentOptionsResponse(BaseModel):
     paysuite_configured: bool
+    paypal_configured: bool = False
     methods: List[str]
     plans: List[PlanInfo]
     credit_packages: List[CreditPackageInfo]
@@ -202,3 +210,26 @@ class UserStats(BaseModel):
     videos_this_month: int
     videos_limit: int
     plan: Plan
+
+
+# ---------- Geração de roteiro com IA ----------
+
+class ScriptGenerateRequest(BaseModel):
+    subject: str = Field(..., min_length=3, max_length=300)
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
+    duration_seconds: Optional[int] = Field(default=None, ge=15, le=180)
+
+
+class ScriptGenerateResponse(BaseModel):
+    subject: str
+    title: str
+    hook: str
+    scenes: List[str]
+    script: str
+    hashtags: List[str]
+    model: str
+
+
+class AIStatusResponse(BaseModel):
+    configured: bool
+    model: str

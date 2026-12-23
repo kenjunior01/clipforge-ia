@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+import ai as ai_service
 import batch
 import credits_schema
 import credits_service
@@ -19,6 +20,7 @@ import payments_service
 import schemas
 import script_templates
 import tasks as task_service
+from ai import ai_gateway
 from auth import (
     create_access_token,
     get_current_user,
@@ -28,6 +30,7 @@ from auth import (
 from batch import BatchProcessResponse, process_csv_batch
 from catalog import (
     CREDIT_PACKAGE_CATALOG,
+    PAYSUITE_METHODS,
     PLAN_CATALOG,
     PURCHASABLE_METHODS,
     WELCOME_BONUS_CREDITS,
@@ -45,6 +48,7 @@ from models import (
 )
 from payments import PaysuiteError, paysuite
 from payments_service import PaymentsUnavailableError
+from paypal import PayPalError, paypal
 
 logger = logging.getLogger("clipforge.api")
 
@@ -57,8 +61,8 @@ app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description=(
-        "Backend SaaS da ClipForge IA — geração de vídeos com IA e pagamentos "
-        "M-Pesa / e-Mola via Paysuite."
+        "Backend SaaS da ClipForge IA — geração de vídeos com IA, roteiros com IA "
+        "(Vercel AI Gateway) e pagamentos M-Pesa / e-Mola (Paysuite), link Paysuite e PayPal."
     ),
     # A UI embutida do Swagger/Redoc gera ids DOM como "/auth/register_post"
     # (com barras), que quebram o runtime de preview; /docs é servido por docs_page.
@@ -73,6 +77,7 @@ app = FastAPI(
         {"name": "videos", "description": "Tarefas de geração de vídeo"},
         {"name": "templates", "description": "Templates de roteiro"},
         {"name": "batch", "description": "Processamento em lote (CSV)"},
+        {"name": "ai", "description": "Geração de roteiros com IA (Vercel AI Gateway)"},
         {"name": "internal", "description": "Endpoints internos do worker"},
     ],
 )
@@ -104,6 +109,7 @@ def _plans_catalog() -> List[schemas.PlanInfo]:
             id=plan,
             name=info["name"],
             price_mzn=info["price_mzn"],
+            price_usd=float(info.get("price_usd") or 0),
             videos_per_month=info["videos_per_month"],
             max_duration_seconds=info["max_duration_seconds"],
             monthly_credits=info["monthly_credits"],
@@ -126,6 +132,12 @@ def _return_url(request: Request) -> str:
     return f"{base}/pagamento/sucesso"
 
 
+def _cancel_url(request: Request) -> str:
+    frontend = (settings.FRONTEND_URL or "").strip().rstrip("/")
+    base = frontend or _public_base_url(request)
+    return f"{base}/?pagamento=cancelado"
+
+
 def _webhook_url(request: Request) -> str:
     return f"{_public_base_url(request)}/webhook/paysuite"
 
@@ -138,11 +150,14 @@ def _checkout_response(payment: Payment) -> schemas.CheckoutResponse:
         plan=payment.plan,
         credit_package=payment.credit_package,
         amount_mzn=payment.amount_mzn,
+        amount_charged=payment.amount_charged,
         currency=payment.currency,
+        provider=payment.provider,
         method=payment.method,
         status=payment.status,
         checkout_url=payment.checkout_url,
         paysuite_payment_id=payment.paysuite_payment_id,
+        provider_payment_id=payment.provider_payment_id,
         created_at=payment.created_at,
     )
 
@@ -167,12 +182,13 @@ def _run_checkout(
             credit_package=credit_package,
             return_url=_return_url(request),
             webhook_url=_webhook_url(request),
+            cancel_url=_cancel_url(request),
         )
     except PaymentsUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except PaysuiteError as exc:
+    except (PaysuiteError, PayPalError) as exc:
         raise HTTPException(
             status_code=502, detail=f"Não foi possível iniciar o pagamento: {exc}"
         )
@@ -200,6 +216,8 @@ def health():
         "service": settings.APP_NAME,
         "version": settings.APP_VERSION,
         "paysuite_configured": paysuite.is_configured(),
+        "paypal_configured": paypal.is_configured(),
+        "ai_configured": ai_gateway.is_configured(),
     }
 
 
@@ -324,6 +342,7 @@ def payment_options():
     """Catálogo público de planos, pacotes e links de pagamento do dashboard."""
     return schemas.PaymentOptionsResponse(
         paysuite_configured=paysuite.is_configured(),
+        paypal_configured=paypal.is_configured(),
         methods=list(PURCHASABLE_METHODS),
         plans=_plans_catalog(),
         credit_packages=credits_schema.CREDIT_PACKAGES,
@@ -373,8 +392,11 @@ def create_checkout(
 def _resolve_link_target(
     link_in: schemas.PaymentLinkRequest,
 ) -> tuple[str, float]:
-    if link_in.method not in PURCHASABLE_METHODS:
-        raise HTTPException(status_code=400, detail="Método de pagamento inválido.")
+    if link_in.method not in PAYSUITE_METHODS:
+        raise HTTPException(
+            status_code=400,
+            detail="Método inválido: links Paysuite exigem mpesa ou emola.",
+        )
     if link_in.purpose == PaymentPurpose.SUBSCRIPTION:
         plan_info = PLAN_CATALOG.get(link_in.plan) if link_in.plan else None
         if plan_info is None or link_in.plan == Plan.FREE:
@@ -437,9 +459,9 @@ def get_payment(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Consulta um pagamento; se ainda estiver pendente, sincroniza com a Paysuite."""
+    """Consulta um pagamento; se ainda estiver pendente, sincroniza com o provider."""
     payment = _get_owned_payment(db, payment_id, current_user)
-    if payment.status == PaymentStatus.PENDING and payment.paysuite_payment_id:
+    if payment.status == PaymentStatus.PENDING:
         payment = payments_service.sync_payment(db, payment)
     return payment
 
@@ -486,6 +508,25 @@ async def paysuite_webhook(request: Request, db: Session = Depends(get_db)):
 @app.post("/payments/webhook/paysuite", include_in_schema=False)
 async def paysuite_webhook_alias(request: Request, db: Session = Depends(get_db)):
     return await _handle_paysuite_webhook(request, db)
+
+
+@app.post("/webhook/paypal", tags=["payments"])
+async def paypal_webhook(request: Request, db: Session = Depends(get_db)):
+    """Webhook PayPal — assinatura verificada pela API oficial (falha fechada)."""
+    if not paypal.webhook_id or not paypal.is_configured():
+        raise HTTPException(status_code=503, detail="Webhook não configurado")
+    raw_body = await request.body()
+    try:
+        event = json.loads(raw_body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(status_code=400, detail="Payload inválido")
+    if not isinstance(event, dict):
+        raise HTTPException(status_code=400, detail="Payload inválido")
+    headers = {key.lower(): value for key, value in request.headers.items()}
+    if not paypal.verify_webhook_signature(headers, event):
+        raise HTTPException(status_code=401, detail="Assinatura inválida")
+    message, http_status = payments_service.handle_paypal_webhook_event(db, event)
+    return JSONResponse({"detail": message}, status_code=http_status)
 
 
 @app.get("/pagamento/sucesso", response_class=HTMLResponse, include_in_schema=False)
@@ -539,6 +580,25 @@ def _require_internal_key(
         x_internal_api_key, settings.INTERNAL_API_KEY
     ):
         raise HTTPException(status_code=401, detail="Chave interna inválida")
+
+
+@app.post("/internal/payments/{payment_id}/confirm", tags=["internal"])
+def confirm_payment_internal(
+    payment_id: int,
+    db: Session = Depends(get_db),
+    _: None = Depends(_require_internal_key),
+):
+    """Confirma um pagamento pendente (ex.: link Paysuite verificado no painel)."""
+    payment = db.query(Payment).filter(Payment.id == payment_id).first()
+    if payment is None:
+        raise HTTPException(status_code=404, detail="Pagamento não encontrado")
+    ok, reason = payments_service.confirm_payment(db, payment)
+    if not ok:
+        raise HTTPException(
+            status_code=409, detail=f"Não foi possível confirmar o pagamento: {reason}"
+        )
+    db.refresh(payment)
+    return schemas.PaymentResponse.model_validate(payment)
 
 
 @app.post("/internal/tasks/{task_id}/status", tags=["internal"])
@@ -713,6 +773,48 @@ def apply_script_template(
     if "error" in result:
         raise HTTPException(status_code=404, detail=result["error"])
     return result
+
+
+# =============================================================================
+# Geração de roteiro com IA (Vercel AI Gateway)
+# =============================================================================
+def _request_oidc_token(request: Request) -> Optional[str]:
+    return request.headers.get("x-vercel-oidc-token")
+
+
+@app.get("/ai/status", response_model=schemas.AIStatusResponse, tags=["ai"])
+def ai_status(request: Request):
+    """Estado da geração com IA (o botão só aparece no estúdio se estiver pronta)."""
+    return schemas.AIStatusResponse(
+        configured=ai_gateway.is_configured(_request_oidc_token(request)),
+        model=ai_gateway.model,
+    )
+
+
+@app.post("/ai/script", response_model=schemas.ScriptGenerateResponse, tags=["ai"])
+def generate_script(
+    payload: schemas.ScriptGenerateRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    """Gera um roteiro curto (gancho, cenas, narração e hashtags) a partir do tema."""
+    subject = payload.subject.strip()
+    if len(subject) < 3:
+        raise HTTPException(
+            status_code=400, detail="Descreva o tema com pelo menos 3 caracteres."
+        )
+    request_token = _request_oidc_token(request)
+    try:
+        result = ai_gateway.generate_script(
+            subject=subject,
+            aspect_ratio=payload.aspect_ratio,
+            duration_seconds=payload.duration_seconds,
+            request_token=request_token,
+        )
+    except ai_service.AIError as exc:
+        status_code = 503 if not ai_gateway.is_configured(request_token) else 502
+        raise HTTPException(status_code=status_code, detail=str(exc))
+    return schemas.ScriptGenerateResponse(subject=subject, **result)
 
 
 # =============================================================================
