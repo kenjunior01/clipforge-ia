@@ -5,7 +5,8 @@ from pathlib import Path
 
 import streamlit as st
 from loguru import logger
-from streamlit_tour import Step, Tour
+from webui.streamlit_tour import Step, Tour
+
 
 # WebUI 作为独立入口运行时，需要让项目根目录优先于第三方依赖，
 # 避免依赖中的同名 app 包遮蔽 MoneyPrinterTurbo 自己的 app 包。
@@ -72,16 +73,13 @@ from webui.settings.llm import (
 )
 
 st.set_page_config(
-    page_title="MoneyPrinterTurbo",
-    page_icon="🤖",
+    page_title="ClipForge IA — Vídeos Prontos para Postar",
+    page_icon="⚡",
     layout="wide",
-    initial_sidebar_state="auto",
+    initial_sidebar_state="collapsed",
     menu_items={
         "Report a bug": "https://github.com/harry0703/MoneyPrinterTurbo/issues",
-        "About": "# MoneyPrinterTurbo\nSimply provide a topic or keyword for a video, and it will "
-        "automatically generate the video copy, video materials, video subtitles, "
-        "and video background music before synthesizing a high-definition short "
-        "video.\n\nhttps://github.com/harry0703/MoneyPrinterTurbo",
+        "About": "# ClipForge IA\nPlataforma de geração de vídeos curtos com inteligência artificial. Crie roteiro, narração em português, legendas sincronizadas e renderize MP4 pronto para TikTok, Instagram e YouTube.\n\n",
     },
 )
 
@@ -97,6 +95,137 @@ if is_desktop:
     desktop_style = style_file.with_name("desktop.css")
     streamlit_style += "\n" + desktop_style.read_text(encoding="utf-8")
 st.markdown(f"<style>{streamlit_style}</style>", unsafe_allow_html=True)
+
+# =============================================================================
+# ClipForge IA — CSS de marca própria (mobile + desktop, responsivo)
+# =============================================================================
+clipforge_css = """
+<style>
+/* Oculta marca Streamlit e elementos nativos */
+#MainMenu {visibility: hidden;}
+footer {visibility: hidden;}
+header[data-testid="stHeader"] {visibility: hidden;}
+.stDeployButton {display: none !important;}
+button[kind="header"] {display: none !important;}
+
+/* Paleta ClipForge IA */
+:root {
+  --cf-primary: #6366f1;
+  --cf-primary-dark: #4f46e5;
+  --cf-secondary: #ec4899;
+  --cf-accent: #10b981;
+  --cf-bg: #0f172a;
+  --cf-card: #1e293b;
+  --cf-text: #f8fafc;
+  --cf-muted: #94a3b8;
+  --cf-border: #334155;
+}
+
+/* Fundo geral */
+.stApp {
+  background: var(--cf-bg);
+  color: var(--cf-text);
+}
+
+/* Barra superior personalizada */
+.cf-topbar {
+  background: linear-gradient(135deg, var(--cf-primary) 0%, var(--cf-secondary) 100%);
+  padding: 1.25rem 2rem;
+  border-radius: 0 0 1.5rem 1.5rem;
+  margin-bottom: 1.5rem;
+  box-shadow: 0 10px 40px -10px rgba(99, 102, 241, 0.4);
+}
+.cf-topbar h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  background: linear-gradient(to right, #fff, #cbd5e1);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.cf-topbar p {
+  margin: 0.25rem 0 0;
+  font-size: 0.95rem;
+  color: rgba(248, 250, 252, 0.85);
+}
+
+/* Cartões */
+.cf-card {
+  background: var(--cf-card);
+  border: 1px solid var(--cf-border);
+  border-radius: 1rem;
+  padding: 1.5rem;
+  margin-bottom: 1.25rem;
+  box-shadow: 0 4px 20px -5px rgba(0, 0, 0, 0.3);
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+.cf-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 30px -8px rgba(0, 0, 0, 0.4);
+}
+
+/* Botões primários */
+.stButton > button[kind="primary"],
+.stButton > button[kind="secondary"] {
+  background: linear-gradient(135deg, var(--cf-primary) 0%, var(--cf-primary-dark) 100%) !important;
+  color: #fff !important;
+  border: none !important;
+  border-radius: 0.75rem !important;
+  padding: 0.6rem 1.25rem !important;
+  font-weight: 700 !important;
+  transition: all 0.2s !important;
+  box-shadow: 0 4px 15px -4px rgba(99, 102, 241, 0.4) !important;
+}
+.stButton > button[kind="primary"]:hover,
+.stButton > button[kind="secondary"]:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 25px -6px rgba(99, 102, 241, 0.6) !important;
+  filter: brightness(1.1) !important;
+}
+
+/* Inputs e selects */
+.stTextInput input,
+.stTextArea textarea,
+.stSelectbox div[data-baseweb="select"] {
+  background: var(--cf-card) !important;
+  border: 1px solid var(--cf-border) !important;
+  color: var(--cf-text) !important;
+  border-radius: 0.75rem !important;
+}
+.stTextInput input:focus,
+.stTextArea textarea:focus,
+.stSelectbox div[data-baseweb="select"]:focus {
+  border-color: var(--cf-primary) !important;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2) !important;
+}
+
+/* Labels */
+.stSlider label,
+.stSelectbox label,
+.stTextInput label,
+.stTextArea label,
+.stFileUploader label {
+  color: var(--cf-muted) !important;
+  font-size: 0.9rem !important;
+  font-weight: 600 !important;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* Sidebar ocultada no mobile */
+@media (max-width: 768px) {
+  [data-testid="stSidebar"] {display: none !important;}
+  .cf-topbar {padding: 1rem 1.5rem;}
+  .cf-topbar h1 {font-size: 1.35rem;}
+  .cf-card {padding: 1rem;}
+}
+
+/* Oculta o botão "Settings" nativo do topo se desejar limpar mais */
+.stActionButton {visibility: hidden;}
+</style>
+"""
+st.markdown(clipforge_css, unsafe_allow_html=True)
 # 定义资源目录
 font_dir = utils.font_dir()
 i18n_dir = os.path.join(root_dir, "webui", "i18n")
@@ -105,8 +234,6 @@ config_file = os.path.join(root_dir, "webui", ".streamlit", "webui.toml")
 # 项目真正支持的语言；自动识别结果只进入当前会话，不修改全局配置。
 locales = utils.load_locales(i18n_dir)
 DEFAULT_VOXCPM_VOICE = voxcpm.VOXCPM_DEFAULT_VOICE
-ONBOARDING_TOUR_KEY = "mpt-onboarding-v1"
-ONBOARDING_OFFSET_KEY = f"{ONBOARDING_TOUR_KEY}-offset"
 # -----------------------------------------------------------------------------
 # 启动配置、会话状态与本地化
 # -----------------------------------------------------------------------------
@@ -736,6 +863,64 @@ def _render_script_settings(panel, params):
 def _render_application():
     """按固定顺序渲染顶部栏、弹窗、生成表单和任务结果。"""
     _render_top_bar()
+
+    # Hero banner da marca ClipForge IA
+    st.markdown(
+        """
+        <div class="cf-topbar">
+            <h1>⚡ ClipForge IA</h1>
+            <p>Gere vídeos curtos prontos para postar com inteligência artificial.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # Fluxo em 4 passos
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        st.markdown(
+            """
+            <div class="cf-card">
+                <div style="font-size:2rem;">📝</div>
+                <h4 style="margin:0.5rem 0 0.25rem; color:var(--cf-text);">Roteiro</h4>
+                <p style="margin:0; font-size:0.9rem; color:var(--cf-muted);">Escreva seu próprio roteiro ou deixe a IA gerar para você.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with col2:
+        st.markdown(
+            """
+            <div class="cf-card">
+                <div style="font-size:2rem;">🖼️</div>
+                <h4 style="margin:0.5rem 0 0.25rem; color:var(--cf-text);">Imagens</h4>
+                <p style="margin:0; font-size:0.9rem; color:var(--cf-muted);">Envie suas próprias fotos ou use clipes de banco de vídeo.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with col3:
+        st.markdown(
+            """
+            <div class="cf-card">
+                <div style="font-size:2rem;">🎙️</div>
+                <h4 style="margin:0.5rem 0 0.25rem; color:var(--cf-text);">Narração</h4>
+                <p style="margin:0; font-size:0.9rem; color:var(--cf-muted);">Voz em português (Francisca, Antonio, Thalles) com legendas sincronizadas.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with col4:
+        st.markdown(
+            """
+            <div class="cf-card">
+                <div style="font-size:2rem;">🚀</div>
+                <h4 style="margin:0.5rem 0 0.25rem; color:var(--cf-text);">Publique</h4>
+                <p style="margin:0; font-size:0.9rem; color:var(--cf-muted);">MP4 1080p pronto para TikTok, Instagram e YouTube.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     if st.session_state.get("settings_dialog_open", False):
         _render_settings_dialog()
