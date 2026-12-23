@@ -6,13 +6,15 @@ from typing import List, Optional
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import batch
 import credits_schema
 import credits_service
 import docs_page
+import frontend
 import payments_service
 import schemas
 import script_templates
@@ -82,6 +84,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    # Sem X-Frame-Options: a app é mostrada dentro do preview da v0.
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
 
 
 # =============================================================================
@@ -192,9 +203,9 @@ def health():
     }
 
 
-@app.get("/", include_in_schema=False)
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def root():
-    return RedirectResponse(url="/docs", status_code=307)
+    return HTMLResponse(frontend.render_app_html())
 
 
 @app.get("/docs", response_class=HTMLResponse, include_in_schema=False)
@@ -223,7 +234,11 @@ def register(user_in: schemas.UserCreate, db: Session = Depends(get_db)):
         plan=Plan.FREE,
     )
     db.add(user)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Email já cadastrado")
     credits_service.add_credits(
         db,
         user.id,
@@ -505,7 +520,7 @@ def payment_success_page():
     <p>Se concluiu o pagamento no M-Pesa ou e-Mola, o seu plano ou os seus créditos
        são ativados automaticamente em poucos segundos.</p>
     <p>Pode fechar esta página e voltar à ClipForge IA.</p>
-    <a href="/docs">Ver documentação da API</a>
+    <p><a href="/">Voltar à ClipForge IA</a> · <a href="/docs">Documentação da API</a></p>
   </main>
 </body>
 </html>"""
@@ -635,6 +650,12 @@ def create_video(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if not (video_in.video_subject or "").strip() and not (
+        video_in.video_script or ""
+    ).strip():
+        raise HTTPException(
+            status_code=400, detail="Informe o tema do vídeo ou o roteiro."
+        )
     try:
         return task_service.create_video_task(db, current_user, video_in)
     except ValueError as exc:

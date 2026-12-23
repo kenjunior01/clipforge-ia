@@ -1,6 +1,22 @@
-# 🚀 ClipForge IA — Backend SaaS
+# 🚀 ClipForge IA — Backend SaaS + Web App
 
-Backend completo em **FastAPI** para a plataforma ClipForge IA, com autenticação JWT, banco de dados, pagamentos via **Paysuite (M-Pesa / eMola)**, fila de tarefas e API REST.
+Backend completo em **FastAPI** para a plataforma ClipForge IA, com autenticação JWT, banco de dados, créditos, pagamentos via **Paysuite (M-Pesa / eMola)**, fila de tarefas e API REST — e a **aplicação web** (servida pelo próprio FastAPI em `/`) para registar, criar vídeos, comprar planos/créditos e acompanhar pagamentos.
+
+---
+
+## 🖥️ Aplicação web (`/`)
+
+Abra `http://localhost:8000/` (ou o domínio do deploy) para usar a interface completa:
+
+- **Estúdio** — criar tarefas de vídeo (9:16, 16:9, 1:1), aplicar modelos de roteiro, importar lotes CSV e acompanhar a fila de renderização
+- **Planos** — assinaturas de 30 dias com pagamento M-Pesa ou e-Mola (checkout Paysuite + acompanhamento automático)
+- **Créditos** — saldo, pacotes avulsos e histórico de movimentos
+- **Pagamentos** — histórico de checkouts e sincronização manual com a Paysuite
+- **Conta** — dados pessoais e utilização
+
+A interface é HTML/CSS/JS sem build (módulos `frontend.py`, `frontend_css.py`, `frontend_js.py`) e fala com a mesma API documentada em `/docs`.
+
+> As tarefas criadas ficam com estado **Na fila** até um worker de renderização as consumir e reportar o progresso via `POST /internal/tasks/{task_id}/status`. Se uma tarefa falhar, os créditos e a cota mensal são devolvidos automaticamente (uma única vez).
 
 ---
 
@@ -8,14 +24,26 @@ Backend completo em **FastAPI** para a plataforma ClipForge IA, com autenticaç�
 
 ```
 backend/
-├── main.py              # Aplicação FastAPI com todas as rotas
+├── main.py              # Aplicação FastAPI com todas as rotas (inclui a app em /)
+├── frontend.py          # Página HTML da aplicação web
+├── frontend_css.py      # Estilos da aplicação web
+├── frontend_js.py       # Lógica da aplicação web (sem dependências)
 ├── config.py            # Configurações via variáveis de ambiente
 ├── database.py          # Conexão SQLAlchemy + sessão
 ├── models.py            # Modelos: User, Subscription, VideoTask, Payment
+├── credits_model.py     # Modelos de créditos (UserCredit, CreditTransaction)
+├── credits_schema.py    # Schemas e catálogo de pacotes de créditos
+├── credits_service.py   # Lógica de saldo, consumo e histórico de créditos
+├── catalog.py           # Catálogo único de preços/planos no servidor
 ├── schemas.py           # Schemas Pydantic (validação de entrada/saída)
 ├── auth.py              # Autenticação JWT + hash de senha (bcrypt)
-├── payments.py          # Integração Paysuite (M-Pesa / eMola)
-├── tasks.py             # Gerenciamento de tarefas de vídeo + limites por plano
+├── payments.py          # Cliente da API Paysuite (checkout e links)
+├── payments_service.py  # Checkout, webhook HMAC, sincronização e entrega idempotente
+├── tasks.py             # Tarefas de vídeo, limites por plano e estorno em falha
+├── batch.py             # Importação de lotes CSV
+├── script_templates.py  # Modelos de roteiro
+├── docs_page.py         # Documentação HTML da API (/docs)
+├── tests/               # Testes automatizados (pytest + TestClient)
 ├── requirements.txt     # Dependências Python
 ├── .env.example         # Exemplo de variáveis de ambiente
 └── README.md            # Este arquivo
@@ -53,10 +81,20 @@ uv run uvicorn main:app --reload --host 0.0.0.0 --port 8000
 python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-A API estará disponível em:
-- **API:** http://localhost:8000
-- **Documentação interativa (Swagger):** http://localhost:8000/docs
-- **ReDoc:** http://localhost:8000/redoc
+A aplicação e a API estarão disponíveis em:
+- **Aplicação web:** http://localhost:8000/
+- **API:** http://localhost:8000 (documentação em http://localhost:8000/docs)
+- **OpenAPI JSON:** http://localhost:8000/openapi.json
+- **Estado do serviço:** http://localhost:8000/health
+
+### Testes
+
+```bash
+cd backend
+.venv/bin/python -m pytest -q
+```
+
+Os testes usam SQLite temporário e um cliente Paysuite falso — não fazem chamadas reais.
 
 ---
 
@@ -153,13 +191,11 @@ https://seu-dominio.com/webhook/paysuite
 
 ---
 
-## 🔗 Conectando com a WebUI (Streamlit)
+## 🔗 WebUI Streamlit (legado)
 
-A WebUI existente em `webui/Main.py` pode consumir esta API via HTTP. Você precisará:
+A aplicação web SaaS é servida pelo próprio backend em `/`. A WebUI Streamlit em `webui/Main.py` continua a existir como ferramenta local de geração de vídeo no desktop e **não** está ligada a esta API (login, créditos e pagamentos).
 
-1. Rodar o backend na porta 8000
-2. Configurar `CORS_ORIGINS` no `.env` para incluir o endereço da WebUI
-3. Adicionar chamadas à API no frontend Streamlit (login, cadastro, criação de vídeo, consulta de status)
+Se precisar de a consumir, adicione o endereço dela em `CORS_ORIGINS` no `.env` e use os endpoints documentados em `/docs`.
 
 ---
 

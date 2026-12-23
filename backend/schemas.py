@@ -146,6 +146,8 @@ class VideoTaskResponse(BaseModel):
     id: int
     task_id: str
     title: Optional[str]
+    video_subject: Optional[str] = None
+    aspect_ratio: str = "9:16"
     status: TaskStatus
     progress: int
     video_url: Optional[str]

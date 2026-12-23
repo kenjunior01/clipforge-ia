@@ -150,6 +150,14 @@ def create_checkout(
     return payment
 
 
+def _amount_matches(paid_amount: Any, expected: float) -> bool:
+    try:
+        paid = float(paid_amount)
+    except (TypeError, ValueError):
+        return False
+    return abs(paid - float(expected)) <= 0.01
+
+
 def fulfill_payment(
     db: Session,
     payment_id: int,
@@ -167,7 +175,7 @@ def fulfill_payment(
     if payment.fulfilled_at is not None:
         return True, "already_fulfilled"
 
-    if paid_amount is None or abs(float(paid_amount) - float(payment.amount_mzn)) > 0.01:
+    if paid_amount is None or not _amount_matches(paid_amount, payment.amount_mzn):
         logger.error(
             "Valor divergente ref=%s esperado=%.2f recebido=%s source=%s",
             payment.reference,

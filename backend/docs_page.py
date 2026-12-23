@@ -167,7 +167,7 @@ def render_docs_html(spec: Dict[str, Any]) -> str:
   <div class="wrap">
     <h1>{title}<span class="version">v{version}</span></h1>
     <p>{description}</p>
-    <a href="/openapi.json">OpenAPI JSON</a> · <a href="/health">Health check</a>
+    <a href="/">Abrir aplicação</a> · <a href="/openapi.json">OpenAPI JSON</a> · <a href="/health">Health check</a>
   </div>
 </header>
 <main>

@@ -52,7 +52,14 @@ def add_credits(
     if user is None:
         raise ValueError("Usuário não encontrado")
 
-    credits = get_or_create_user_credits(db, user, commit=False)
+    credits = (
+        db.query(UserCredit)
+        .filter(UserCredit.user_id == user.id)
+        .with_for_update()
+        .first()
+    )
+    if credits is None:
+        credits = get_or_create_user_credits(db, user, commit=False)
     credits.balance += amount
     credits.updated_at = utcnow_naive()
 
@@ -82,7 +89,12 @@ def consume_credits(
     commit: bool = True,
 ) -> Tuple[bool, Optional[str]]:
     """Consome créditos do usuário. Retorna (sucesso, erro)."""
-    credits = db.query(UserCredit).filter(UserCredit.user_id == user_id).first()
+    credits = (
+        db.query(UserCredit)
+        .filter(UserCredit.user_id == user_id)
+        .with_for_update()
+        .first()
+    )
     if not credits or credits.balance < amount:
         return False, "Créditos insuficientes"
 

@@ -5,7 +5,13 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from catalog import PLAN_CATALOG
-from credits_service import can_afford_video, consume_credits, get_video_cost_credits
+from credits_model import CreditTransaction, CreditTransactionType
+from credits_service import (
+    add_credits,
+    can_afford_video,
+    consume_credits,
+    get_video_cost_credits,
+)
 from models import Plan, TaskStatus, User, VideoTask, utcnow
 from schemas import UserStats, VideoTaskCreate
 
@@ -51,6 +57,23 @@ def create_video_task(
     data: VideoTaskCreate,
 ) -> VideoTask:
     """Cria uma tarefa de geração de vídeo, cobrando cota e créditos atomicamente."""
+    subject = (data.video_subject or "").strip() or None
+    script = (data.video_script or "").strip() or None
+    if not subject and not script:
+        raise ValueError("Informe o tema do vídeo ou o roteiro.")
+
+    # Serializa pedidos concorrentes do mesmo utilizador (no-op em SQLite) para
+    # que a cota mensal e os créditos não possam ser gastos em duplicado.
+    locked_user = (
+        db.query(User)
+        .filter(User.id == user.id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+    if locked_user is not None:
+        user = locked_user
+
     allowed, reason = can_create_video(user, db)
     if not allowed:
         raise ValueError(reason)
@@ -63,9 +86,9 @@ def create_video_task(
     video_task = VideoTask(
         user_id=user.id,
         task_id=task_id,
-        title=data.video_subject or "Vídeo sem título",
-        script=data.video_script,
-        video_subject=data.video_subject,
+        title=subject or "Vídeo sem título",
+        script=script,
+        video_subject=subject,
         aspect_ratio=data.aspect_ratio,
         watermark_url=data.watermark_url,
         status=TaskStatus.PENDING,
@@ -80,7 +103,7 @@ def create_video_task(
             db,
             user.id,
             cost,
-            description=f"Geração de vídeo: {data.video_subject or 'sem título'}",
+            description=f"Geração de vídeo: {subject or 'sem título'}",
             reference_id=task_id,
             commit=False,
         )
@@ -112,6 +135,43 @@ def list_user_videos(db: Session, user_id: int) -> list[VideoTask]:
     )
 
 
+def _refund_failed_task(db: Session, task: VideoTask) -> None:
+    """Devolve os créditos e a cota mensal de uma tarefa que falhou (uma única vez)."""
+    charge = (
+        db.query(CreditTransaction)
+        .filter(
+            CreditTransaction.user_id == task.user_id,
+            CreditTransaction.reference_id == task.task_id,
+            CreditTransaction.type == CreditTransactionType.CONSUMPTION,
+        )
+        .first()
+    )
+    already_refunded = (
+        db.query(CreditTransaction)
+        .filter(
+            CreditTransaction.user_id == task.user_id,
+            CreditTransaction.reference_id == task.task_id,
+            CreditTransaction.type == CreditTransactionType.REFUND,
+        )
+        .first()
+    )
+    if charge is None or already_refunded is not None:
+        return
+
+    add_credits(
+        db,
+        task.user_id,
+        abs(int(charge.amount)),
+        description="Estorno: falha na geração do vídeo",
+        reference_id=task.task_id,
+        transaction_type=CreditTransactionType.REFUND,
+        commit=False,
+    )
+    owner = db.get(User, task.user_id)
+    if owner is not None and owner.videos_used_this_month > 0:
+        owner.videos_used_this_month -= 1
+
+
 def update_task_status(
     db: Session,
     task_id: str,
@@ -124,6 +184,7 @@ def update_task_status(
     task = db.query(VideoTask).filter(VideoTask.task_id == task_id).first()
     if not task:
         return None
+    previous_status = task.status
     task.status = status
     if progress is not None:
         task.progress = progress
@@ -133,6 +194,9 @@ def update_task_status(
         task.error_message = error_message
     if status == TaskStatus.COMPLETED:
         task.completed_at = utcnow()
+    elif status == TaskStatus.FAILED and previous_status != TaskStatus.FAILED:
+        task.completed_at = utcnow()
+        _refund_failed_task(db, task)
     db.commit()
     db.refresh(task)
     return task
