@@ -270,3 +270,43 @@ def test_paypal_webhook_denied_capture_marks_payment_failed(client, fake_paypal)
     payment = client.get(f"/payments/{body['payment_id']}", headers=headers).json()
     assert payment["status"] == "failed"
     assert client.get("/credits/balance", headers=headers).json()["balance"] == 10
+
+
+# ---------------------------------------------------------------------------
+# Retorno do PayPal (/pagamento/sucesso?token=...)
+# ---------------------------------------------------------------------------
+def test_paypal_return_page_captures_and_fulfills_approved_order(client, fake_paypal):
+    headers = register_and_login(client)
+    body = _checkout(
+        client, headers, {"purpose": "subscription", "plan": "pro", "method": "paypal"}
+    )
+    order_id = body["provider_payment_id"]
+    fake_paypal.mark_order(order_id, "APPROVED")
+
+    page = client.get(f"/pagamento/sucesso?token={order_id}&PayerID=PAYER123")
+    assert page.status_code == 200
+    assert "Pagamento confirmado" in page.text
+    assert fake_paypal.captured == [order_id]
+    assert client.get("/auth/me", headers=headers).json()["plan"] == "pro"
+
+    revisit = client.get(f"/pagamento/sucesso?token={order_id}")
+    assert revisit.status_code == 200
+    assert "Pagamento confirmado" in revisit.text
+    assert fake_paypal.captured == [order_id]
+
+
+def test_paypal_return_page_shows_pending_for_unapproved_order(client, fake_paypal):
+    headers = register_and_login(client)
+    body = _checkout(
+        client, headers, {"purpose": "credits", "package": "pack_10", "method": "paypal"}
+    )
+    page = client.get(f"/pagamento/sucesso?token={body['provider_payment_id']}")
+    assert page.status_code == 200
+    assert "Pagamento em processamento" in page.text
+    assert client.get("/credits/balance", headers=headers).json()["balance"] == 10
+
+
+def test_paypal_return_page_handles_unknown_token(client, fake_paypal):
+    resp = client.get("/pagamento/sucesso?token=PP-DESCONHECIDO")
+    assert resp.status_code == 200
+    assert "Pagamento recebido" in resp.text

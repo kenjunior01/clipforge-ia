@@ -188,7 +188,7 @@ curl -X POST https://SEU-BACKEND/internal/payments/1/confirm \
   -H "X-Internal-API-Key: $INTERNAL_API_KEY"
 ```
 
-- **PayPal (`paypal`)** — pedidos Orders v2 em USD (`price_usd`), aprovação no PayPal, captura automática na sincronização (`GET /payments/{id}` ou `POST /payments/{id}/sync`) e confirmação por webhook `PAYMENT.CAPTURE.COMPLETED`. Requer `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` e `PAYPAL_WEBHOOK_ID`.
+- **PayPal (`paypal`)** — pedidos Orders v2 em USD (`price_usd`), aprovação no PayPal e captura automática na sincronização (`GET /payments/{id}`, `POST /payments/{id}/sync` ou ao voltar para `/pagamento/sucesso?token=<order_id>`). A confirmação por webhook `PAYMENT.CAPTURE.COMPLETED` é recomendada. Requer `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` e `PAYPAL_MODE` (`sandbox`/`live`); `PAYPAL_WEBHOOK_ID` é necessário para o webhook.
 
 ### Checkout
 ```bash

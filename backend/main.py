@@ -2,6 +2,7 @@
 import hmac
 import json
 import logging
+from html import escape
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
@@ -530,36 +531,82 @@ async def paypal_webhook(request: Request, db: Session = Depends(get_db)):
 
 
 @app.get("/pagamento/sucesso", response_class=HTMLResponse, include_in_schema=False)
-def payment_success_page():
+def payment_success_page(
+    token: str = "",
+    db: Session = Depends(get_db),
+):
+    # O PayPal acrescenta ?token=<order_id> ao URL de retorno. Capturamos o
+    # pedido aprovado aqui para não depender só do webhook para ativar o plano.
+    paypal_status = ""
+    safe_token = token.strip()[:64]
+    if safe_token and paypal.is_configured():
+        payment = (
+            db.query(Payment)
+            .filter(
+                Payment.provider == "paypal",
+                Payment.provider_payment_id == safe_token,
+            )
+            .first()
+        )
+        if payment is not None:
+            if payment.status == PaymentStatus.PENDING:
+                payment = payments_service.sync_payment(db, payment)
+            paypal_status = str(
+                getattr(payment.status, "value", payment.status) or ""
+            ).lower()
+
+    if paypal_status == "completed":
+        title = "Pagamento confirmado"
+        message = (
+            "O seu pagamento PayPal foi confirmado e o seu plano ou os seus créditos "
+            "já estão ativos. Pode fechar esta página e voltar à ClipForge IA."
+        )
+    elif paypal_status == "pending":
+        title = "Pagamento em processamento"
+        message = (
+            "O seu pagamento PayPal está a ser confirmado. O plano ou os créditos "
+            "aparecem na sua conta em poucos segundos."
+        )
+    elif paypal_status == "failed":
+        title = "Pagamento não concluído"
+        message = (
+            "O PayPal não concluiu o pagamento. Volte à ClipForge IA e tente novamente."
+        )
+    else:
+        title = "Pagamento recebido"
+        message = (
+            "Se concluiu o pagamento no PayPal, M-Pesa ou e-Mola, o seu plano ou os "
+            "seus créditos são ativados automaticamente em poucos segundos."
+        )
+
     return HTMLResponse(
-        """<!doctype html>
+        f"""<!doctype html>
 <html lang="pt">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ClipForge IA — Pagamento</title>
 <style>
-  :root { color-scheme: light; }
-  * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+  :root {{ color-scheme: light; }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; min-height: 100vh; display: grid; place-items: center;
          background: #F3F5F4; color: #101820;
-         font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { width: min(92vw, 480px); background: #FFFFFF; border: 1px solid #DDE3E0;
-         border-radius: 16px; padding: 32px 28px; }
-  .mark { width: 40px; height: 40px; border-radius: 10px; background: #0E7C66;
-          display: grid; place-items: center; color: #FFFFFF; font-weight: 700; font-size: 18px; }
-  h1 { font-size: 22px; line-height: 1.3; margin: 20px 0 8px; letter-spacing: -0.01em; }
-  p { margin: 0 0 12px; color: #47525C; font-size: 15px; line-height: 1.55; }
-  a { color: #0E7C66; font-size: 14px; text-decoration: none; font-weight: 600; }
-  a:hover { text-decoration: underline; }
+         font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }}
+  main {{ width: min(92vw, 480px); background: #FFFFFF; border: 1px solid #DDE3E0;
+         border-radius: 16px; padding: 32px 28px; }}
+  .mark {{ width: 40px; height: 40px; border-radius: 10px; background: #0E7C66;
+         display: grid; place-items: center; color: #FFFFFF; font-weight: 700; font-size: 18px; }}
+  h1 {{ font-size: 22px; line-height: 1.3; margin: 20px 0 8px; letter-spacing: -0.01em; }}
+  p {{ margin: 0 0 12px; color: #47525C; font-size: 15px; line-height: 1.55; }}
+  a {{ color: #0E7C66; font-size: 14px; text-decoration: none; font-weight: 600; }}
+  a:hover {{ text-decoration: underline; }}
 </style>
 </head>
 <body>
   <main>
     <div class="mark" aria-hidden="true">C</div>
-    <h1>Pagamento recebido</h1>
-    <p>Se concluiu o pagamento no M-Pesa ou e-Mola, o seu plano ou os seus créditos
-       são ativados automaticamente em poucos segundos.</p>
+    <h1>{escape(title)}</h1>
+    <p>{escape(message)}</p>
     <p>Pode fechar esta página e voltar à ClipForge IA.</p>
     <p><a href="/">Voltar à ClipForge IA</a> · <a href="/docs">Documentação da API</a></p>
   </main>
