@@ -1,0 +1,54 @@
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+# Variáveis de ambiente precisam existir ANTES do import de main/config.
+_TMP_DB = Path(tempfile.mkdtemp(prefix="clipforge-tests-")) / "test.db"
+os.environ["DATABASE_URL"] = f"sqlite:///{_TMP_DB}"
+os.environ["SECRET_KEY"] = "unit-test-secret-key-0123456789abcdef"
+os.environ["PAYSUITE_API_TOKEN"] = "test-paysuite-token"
+os.environ["PAYSUITE_BASE_URL"] = "https://paysuite.test"
+os.environ["PAYSUITE_WEBHOOK_SECRET"] = "test-webhook-secret"
+os.environ["PAYSUITE_PAYMENT_LINKS"] = ""
+os.environ["INTERNAL_API_KEY"] = "test-internal-key"
+os.environ["PUBLIC_BASE_URL"] = "https://api.clipforge.test"
+os.environ["FRONTEND_URL"] = ""
+os.environ["DEBUG"] = "true"
+os.environ.pop("VERCEL", None)
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+import database  # noqa: E402
+import main  # noqa: E402
+from payments import paysuite  # noqa: E402
+
+from helpers import FakePaysuite  # noqa: E402
+
+WEBHOOK_SECRET = "test-webhook-secret"
+
+
+@pytest.fixture(autouse=True)
+def reset_database():
+    database.Base.metadata.drop_all(bind=database.engine)
+    database.Base.metadata.create_all(bind=database.engine)
+    yield
+
+
+@pytest.fixture
+def client():
+    with TestClient(main.app) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def fake_paysuite(monkeypatch):
+    fake = FakePaysuite(paysuite)
+    fake.install(monkeypatch)
+    return fake

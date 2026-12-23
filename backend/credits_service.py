@@ -1,19 +1,31 @@
 # ClipForge IA — Lógica de negócio de Créditos
 from typing import Optional, Tuple
+
 from sqlalchemy.orm import Session
-from .models import User, Plan
-from .credits_model import UserCredit, CreditTransaction, CreditTransactionType
-from .credits_schema import CREDIT_PACKAGES, VIDEO_COST_CREDITS
+
+from credits_model import (
+    CreditTransaction,
+    CreditTransactionType,
+    UserCredit,
+    utcnow_naive,
+)
+from credits_schema import VIDEO_COST_CREDITS
+from models import Plan, User
 
 
-def get_or_create_user_credits(db: Session, user: User) -> UserCredit:
+def get_or_create_user_credits(
+    db: Session, user: User, *, commit: bool = True
+) -> UserCredit:
     """Obtém ou cria o registro de créditos do usuário."""
     credits = db.query(UserCredit).filter(UserCredit.user_id == user.id).first()
     if not credits:
         credits = UserCredit(user_id=user.id, balance=0)
         db.add(credits)
-        db.commit()
-        db.refresh(credits)
+        if commit:
+            db.commit()
+            db.refresh(credits)
+        else:
+            db.flush()
     return credits
 
 
@@ -30,11 +42,19 @@ def add_credits(
     description: str,
     reference_id: Optional[str] = None,
     transaction_type: CreditTransactionType = CreditTransactionType.PURCHASE,
+    *,
+    commit: bool = True,
 ) -> CreditTransaction:
     """Adiciona créditos ao saldo do usuário."""
-    credits = get_or_create_user_credits(db, db.query(User).filter(User.id == user_id).first())
+    if amount <= 0:
+        raise ValueError("Quantidade de créditos inválida")
+    user = db.get(User, user_id)
+    if user is None:
+        raise ValueError("Usuário não encontrado")
+
+    credits = get_or_create_user_credits(db, user, commit=False)
     credits.balance += amount
-    credits.updated_at = __import__("datetime").datetime.utcnow()
+    credits.updated_at = utcnow_naive()
 
     transaction = CreditTransaction(
         user_id=user_id,
@@ -44,8 +64,11 @@ def add_credits(
         reference_id=reference_id,
     )
     db.add(transaction)
-    db.commit()
-    db.refresh(transaction)
+    if commit:
+        db.commit()
+        db.refresh(transaction)
+    else:
+        db.flush()
     return transaction
 
 
@@ -55,6 +78,8 @@ def consume_credits(
     amount: int,
     description: str,
     reference_id: Optional[str] = None,
+    *,
+    commit: bool = True,
 ) -> Tuple[bool, Optional[str]]:
     """Consome créditos do usuário. Retorna (sucesso, erro)."""
     credits = db.query(UserCredit).filter(UserCredit.user_id == user_id).first()
@@ -62,31 +87,32 @@ def consume_credits(
         return False, "Créditos insuficientes"
 
     credits.balance -= amount
-    credits.updated_at = __import__("datetime").datetime.utcnow()
+    credits.updated_at = utcnow_naive()
 
-    transaction = CreditTransaction(
-        user_id=user_id,
-        type=CreditTransactionType.CONSUMPTION,
-        amount=-amount,
-        description=description,
-        reference_id=reference_id,
+    db.add(
+        CreditTransaction(
+            user_id=user_id,
+            type=CreditTransactionType.CONSUMPTION,
+            amount=-amount,
+            description=description,
+            reference_id=reference_id,
+        )
     )
-    db.add(transaction)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return True, None
 
 
-def get_credit_transactions(
-    db: Session,
-    user_id: int,
-    limit: int = 50,
-) -> list:
+def get_credit_transactions(db: Session, user_id: int, limit: int = 50) -> list:
     """Retorna o histórico de transações de créditos."""
+    safe_limit = max(1, min(limit, 100))
     return (
         db.query(CreditTransaction)
         .filter(CreditTransaction.user_id == user_id)
-        .order_by(CreditTransaction.created_at.desc())
-        .limit(limit)
+        .order_by(CreditTransaction.created_at.desc(), CreditTransaction.id.desc())
+        .limit(safe_limit)
         .all()
     )
 
@@ -99,7 +125,6 @@ def get_video_cost_credits(plan: Plan) -> int:
 
 def can_afford_video(db: Session, user: User) -> Tuple[bool, Optional[str]]:
     """Verifica se o usuário pode pagar o custo do vídeo em créditos."""
-    # Usuários no plano Business não pagam créditos
     if user.plan == Plan.BUSINESS:
         return True, None
 

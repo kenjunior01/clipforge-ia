@@ -1,12 +1,26 @@
 # ClipForge IA — Modelos do banco de dados
 import enum
-from datetime import datetime
+from datetime import datetime, timezone
+
 from sqlalchemy import (
-    Column, Integer, String, Boolean, DateTime, ForeignKey, Text, Float, Enum
+    Boolean,
+    Column,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
 )
 from sqlalchemy.orm import relationship
-from .database import Base
-from .credits_model import UserCredit, CreditTransaction
+
+from credits_model import CreditPackage, CreditTransaction, UserCredit  # noqa: F401
+from database import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class Plan(str, enum.Enum):
@@ -30,6 +44,11 @@ class PaymentStatus(str, enum.Enum):
     REFUNDED = "refunded"
 
 
+class PaymentPurpose(str, enum.Enum):
+    SUBSCRIPTION = "subscription"
+    CREDITS = "credits"
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -37,33 +56,37 @@ class User(Base):
     email = Column(String(255), unique=True, index=True, nullable=False)
     password_hash = Column(String(255), nullable=False)
     full_name = Column(String(255), nullable=True)
-    phone = Column(String(50), nullable=True)  # para M-Pesa / eMola
+    phone = Column(String(50), nullable=True)  # M-Pesa / eMola
     plan = Column(Enum(Plan), default=Plan.FREE, nullable=False)
     videos_used_this_month = Column(Integer, default=0, nullable=False)
-    month_started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    month_started_at = Column(DateTime, default=utcnow, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     is_verified = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 
-    # Relacionamentos
     videos = relationship("VideoTask", back_populates="user", cascade="all, delete-orphan")
     payments = relationship("Payment", back_populates="user", cascade="all, delete-orphan")
-    credits = relationship("UserCredit", back_populates="user", uselist=False, cascade="all, delete-orphan")
+    subscriptions = relationship(
+        "Subscription", back_populates="user", cascade="all, delete-orphan"
+    )
+    credits = relationship(
+        "UserCredit", back_populates="user", uselist=False, cascade="all, delete-orphan"
+    )
 
 
 class Subscription(Base):
     __tablename__ = "subscriptions"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     plan = Column(Enum(Plan), nullable=False)
     price_mzn = Column(Float, nullable=False)
-    status = Column(String(50), default="active", nullable=False)  # active, cancelled, expired
-    started_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    status = Column(String(50), default="active", nullable=False)  # active, expired, cancelled
+    started_at = Column(DateTime, default=utcnow, nullable=False)
     expires_at = Column(DateTime, nullable=True)
-    auto_renew = Column(Boolean, default=True, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    auto_renew = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
 
     user = relationship("User", back_populates="subscriptions")
 
@@ -72,8 +95,8 @@ class VideoTask(Base):
     __tablename__ = "video_tasks"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    task_id = Column(String(64), unique=True, index=True, nullable=False)  # UUID do MoneyPrinterTurbo
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    task_id = Column(String(64), unique=True, index=True, nullable=False)  # UUID do worker
     title = Column(String(255), nullable=True)
     script = Column(Text, nullable=True)
     video_subject = Column(String(500), nullable=True)
@@ -85,7 +108,7 @@ class VideoTask(Base):
     watermark_url = Column(String(500), nullable=True)
     duration_seconds = Column(Integer, nullable=True)
     error_message = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
     completed_at = Column(DateTime, nullable=True)
 
     user = relationship("User", back_populates="videos")
@@ -95,16 +118,27 @@ class Payment(Base):
     __tablename__ = "payments"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    purpose = Column(
+        Enum(PaymentPurpose), default=PaymentPurpose.SUBSCRIPTION, nullable=False
+    )
+    plan = Column(Enum(Plan), nullable=True)  # preenchido quando purpose=subscription
+    credit_package = Column(Enum(CreditPackage), nullable=True)  # purpose=credits
     amount_mzn = Column(Float, nullable=False)
     currency = Column(String(10), default="MZN", nullable=False)
-    operator = Column(String(50), nullable=False)  # m-pesa, emola
-    phone = Column(String(50), nullable=False)
-    paysuite_reference = Column(String(255), unique=True, index=True, nullable=True)
-    status = Column(Enum(PaymentStatus), default=PaymentStatus.PENDING, nullable=False)
+    method = Column(String(20), nullable=False)  # mpesa | emola
+    phone = Column(String(50), nullable=True)
+    # Nossa referência (ASCII alfanumérica, <= 50) enviada à Paysuite
+    reference = Column(String(64), unique=True, index=True, nullable=False)
+    paysuite_payment_id = Column(String(64), unique=True, index=True, nullable=True)
+    checkout_url = Column(String(1000), nullable=True)
+    status = Column(
+        Enum(PaymentStatus), default=PaymentStatus.PENDING, nullable=False, index=True
+    )
     description = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    # Preenchido uma única vez quando o pagamento é entregue (idempotência)
+    fulfilled_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
     completed_at = Column(DateTime, nullable=True)
 
     user = relationship("User", back_populates="payments")
-    subscriptions = relationship("Subscription", back_populates="user")
