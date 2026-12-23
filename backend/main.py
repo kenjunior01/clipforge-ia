@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 import batch
 import credits_schema
 import credits_service
+import docs_page
 import payments_service
 import schemas
 import script_templates
@@ -57,6 +58,10 @@ app = FastAPI(
         "Backend SaaS da ClipForge IA — geração de vídeos com IA e pagamentos "
         "M-Pesa / e-Mola via Paysuite."
     ),
+    # A UI embutida do Swagger/Redoc gera ids DOM como "/auth/register_post"
+    # (com barras), que quebram o runtime de preview; /docs é servido por docs_page.
+    docs_url=None,
+    redoc_url=None,
     openapi_tags=[
         {"name": "auth", "description": "Cadastro, login e sessão"},
         {"name": "users", "description": "Estatísticas e vídeos do usuário"},
@@ -190,6 +195,11 @@ def health():
 @app.get("/", include_in_schema=False)
 def root():
     return RedirectResponse(url="/docs", status_code=307)
+
+
+@app.get("/docs", response_class=HTMLResponse, include_in_schema=False)
+def api_docs():
+    return HTMLResponse(docs_page.render_docs_html(app.openapi()))
 
 
 # =============================================================================
