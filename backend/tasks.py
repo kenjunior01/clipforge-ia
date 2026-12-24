@@ -1,43 +1,47 @@
 # ClipForge IA — Gerenciamento de tarefas de vídeo
+import json
 import uuid
-import time
-from typing import Optional, Dict, Any
-from sqlalchemy.orm import Session
-from .models import User, VideoTask, TaskStatus, Plan
-from .schemas import VideoTaskCreate, VideoTaskResponse, UserStats
-from .config import settings
-from . import credits_service
+from typing import Any, Dict, List, Optional
 
+from sqlalchemy.orm import Session
+
+from catalog import PLAN_CATALOG
+from credits_model import CreditTransaction, CreditTransactionType
+from credits_service import (
+    add_credits,
+    can_afford_video,
+    consume_credits,
+    get_video_cost_credits,
+)
+from models import Plan, TaskStatus, User, VideoTask, utcnow
+from schemas import UserStats, VideoTaskCreate
 
 PLAN_LIMITS = {
-    Plan.FREE: {"videos_per_month": 5, "max_duration": 60},
-    Plan.STARTER: {"videos_per_month": 30, "max_duration": 120},
-    Plan.PRO: {"videos_per_month": 100, "max_duration": 300},
-    Plan.BUSINESS: {"videos_per_month": -1, "max_duration": 600},
+    plan: {
+        "videos_per_month": info["videos_per_month"],
+        "max_duration": info["max_duration_seconds"],
+    }
+    for plan, info in PLAN_CATALOG.items()
 }
 
 
 def reset_monthly_counter_if_needed(user: User, db: Session) -> None:
-    """Reset the monthly video counter if a new month has started."""
-    now = time.time()
-    month_start = user.month_started_at.timestamp() if user.month_started_at else 0
-    # Simple check: if current month differs from stored month, reset
-    from datetime import datetime, timezone
-    now_dt = datetime.now(timezone.utc)
-    stored_dt = user.month_started_at.replace(tzinfo=timezone.utc) if user.month_started_at else None
-    if stored_dt is None or (now_dt.year, now_dt.month) != (stored_dt.year, stored_dt.month):
+    """Reinicia o contador mensal de vídeos quando muda o mês (UTC)."""
+    now = utcnow()
+    stored = user.month_started_at
+    if stored is None or (now.year, now.month) != (stored.year, stored.month):
         user.videos_used_this_month = 0
-        user.month_started_at = now_dt
+        user.month_started_at = now
         db.commit()
 
 
 def can_create_video(user: User, db: Session) -> tuple[bool, Optional[str]]:
-    """Check if the user can create a new video based on their plan limits."""
+    """Verifica o limite mensal de vídeos do plano."""
     reset_monthly_counter_if_needed(user, db)
     limits = PLAN_LIMITS.get(user.plan, PLAN_LIMITS[Plan.FREE])
 
     if limits["videos_per_month"] == -1:
-        return True, None  # unlimited
+        return True, None
 
     if user.videos_used_this_month >= limits["videos_per_month"]:
         return False, (
@@ -48,51 +52,92 @@ def can_create_video(user: User, db: Session) -> tuple[bool, Optional[str]]:
     return True, None
 
 
+def _serialize_materials(materials: Any) -> Optional[str]:
+    """Guarda apenas os campos conhecidos dos recursos visuais escolhidos."""
+    if not materials:
+        return None
+    allowed = (
+        "id",
+        "provider",
+        "media_type",
+        "title",
+        "preview_url",
+        "url",
+        "page_url",
+        "author",
+        "license",
+        "width",
+        "height",
+        "duration",
+    )
+    cleaned: List[Dict[str, Any]] = []
+    for item in list(materials)[:8]:
+        data = item.model_dump() if hasattr(item, "model_dump") else dict(item)
+        entry = {key: data[key] for key in allowed if data.get(key) is not None}
+        if entry.get("preview_url") and entry.get("url"):
+            cleaned.append(entry)
+    return json.dumps(cleaned, ensure_ascii=False) if cleaned else None
+
+
 def create_video_task(
     db: Session,
     user: User,
     data: VideoTaskCreate,
 ) -> VideoTask:
-    """Create a new video generation task for the user."""
+    """Cria uma tarefa de geração de vídeo, cobrando cota e créditos atomicamente."""
+    subject = (data.video_subject or "").strip() or None
+    script = (data.video_script or "").strip() or None
+    if not subject and not script:
+        raise ValueError("Informe o tema do vídeo ou o roteiro.")
+
+    # Serializa pedidos concorrentes do mesmo utilizador (no-op em SQLite) para
+    # que a cota mensal e os créditos não possam ser gastos em duplicado.
+    locked_user = (
+        db.query(User)
+        .filter(User.id == user.id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+    if locked_user is not None:
+        user = locked_user
+
     allowed, reason = can_create_video(user, db)
     if not allowed:
         raise ValueError(reason)
 
-    # Verificar créditos
-    can_afford, credit_error = credits_service.can_afford_video(db, user)
+    can_afford, credit_error = can_afford_video(db, user)
     if not can_afford:
         raise ValueError(credit_error)
 
     task_id = str(uuid.uuid4())
-
     video_task = VideoTask(
         user_id=user.id,
         task_id=task_id,
-        title=data.video_subject or "Vídeo sem título",
-        script=data.video_script,
-        video_subject=data.video_subject,
+        title=subject or "Vídeo sem título",
+        script=script,
+        video_subject=subject,
         aspect_ratio=data.aspect_ratio,
         watermark_url=data.watermark_url,
+        materials_json=_serialize_materials(getattr(data, "materials", None)),
         status=TaskStatus.PENDING,
         progress=0,
     )
     db.add(video_task)
     user.videos_used_this_month += 1
 
-    # Consumir créditos (plano Business é ilimitado)
     if user.plan != Plan.BUSINESS:
-        cost = credits_service.get_video_cost_credits(user.plan)
-        success, error = credits_service.consume_credits(
+        cost = get_video_cost_credits(user.plan)
+        success, error = consume_credits(
             db,
             user.id,
             cost,
-            description=f"Geração de vídeo: {data.video_subject or 'sem título'}",
+            description=f"Geração de vídeo: {subject or 'sem título'}",
             reference_id=task_id,
+            commit=False,
         )
         if not success:
-            # Reverter a tarefa se não houver créditos (não deveria acontecer pois já verificamos)
-            db.delete(video_task)
-            db.commit()
+            db.rollback()
             raise ValueError(error or "Créditos insuficientes")
 
     db.commit()
@@ -101,7 +146,7 @@ def create_video_task(
 
 
 def get_video_task(db: Session, task_id: str, user_id: int) -> Optional[VideoTask]:
-    """Get a video task by ID, ensuring it belongs to the user."""
+    """Busca uma tarefa de vídeo garantindo que pertence ao usuário."""
     return (
         db.query(VideoTask)
         .filter(VideoTask.task_id == task_id, VideoTask.user_id == user_id)
@@ -110,13 +155,50 @@ def get_video_task(db: Session, task_id: str, user_id: int) -> Optional[VideoTas
 
 
 def list_user_videos(db: Session, user_id: int) -> list[VideoTask]:
-    """List all video tasks for a user, newest first."""
+    """Lista as tarefas do usuário, mais recentes primeiro."""
     return (
         db.query(VideoTask)
         .filter(VideoTask.user_id == user_id)
-        .order_by(VideoTask.created_at.desc())
+        .order_by(VideoTask.created_at.desc(), VideoTask.id.desc())
         .all()
     )
+
+
+def _refund_failed_task(db: Session, task: VideoTask) -> None:
+    """Devolve os créditos e a cota mensal de uma tarefa que falhou (uma única vez)."""
+    charge = (
+        db.query(CreditTransaction)
+        .filter(
+            CreditTransaction.user_id == task.user_id,
+            CreditTransaction.reference_id == task.task_id,
+            CreditTransaction.type == CreditTransactionType.CONSUMPTION,
+        )
+        .first()
+    )
+    already_refunded = (
+        db.query(CreditTransaction)
+        .filter(
+            CreditTransaction.user_id == task.user_id,
+            CreditTransaction.reference_id == task.task_id,
+            CreditTransaction.type == CreditTransactionType.REFUND,
+        )
+        .first()
+    )
+    if charge is None or already_refunded is not None:
+        return
+
+    add_credits(
+        db,
+        task.user_id,
+        abs(int(charge.amount)),
+        description="Estorno: falha na geração do vídeo",
+        reference_id=task.task_id,
+        transaction_type=CreditTransactionType.REFUND,
+        commit=False,
+    )
+    owner = db.get(User, task.user_id)
+    if owner is not None and owner.videos_used_this_month > 0:
+        owner.videos_used_this_month -= 1
 
 
 def update_task_status(
@@ -127,10 +209,11 @@ def update_task_status(
     video_url: Optional[str] = None,
     error_message: Optional[str] = None,
 ) -> Optional[VideoTask]:
-    """Update the status of a video task (called by the worker)."""
+    """Atualiza o status de uma tarefa (chamado pelo worker)."""
     task = db.query(VideoTask).filter(VideoTask.task_id == task_id).first()
     if not task:
         return None
+    previous_status = task.status
     task.status = status
     if progress is not None:
         task.progress = progress
@@ -139,22 +222,20 @@ def update_task_status(
     if error_message is not None:
         task.error_message = error_message
     if status == TaskStatus.COMPLETED:
-        from datetime import datetime, timezone
-        task.completed_at = datetime.now(timezone.utc)
+        task.completed_at = utcnow()
+    elif status == TaskStatus.FAILED and previous_status != TaskStatus.FAILED:
+        task.completed_at = utcnow()
+        _refund_failed_task(db, task)
     db.commit()
     db.refresh(task)
     return task
 
 
 def get_user_stats(db: Session, user: User) -> UserStats:
-    """Get statistics for the current user."""
+    """Estatísticas do usuário."""
     reset_monthly_counter_if_needed(user, db)
     limits = PLAN_LIMITS.get(user.plan, PLAN_LIMITS[Plan.FREE])
-
-    total_videos = (
-        db.query(VideoTask).filter(VideoTask.user_id == user.id).count()
-    )
-
+    total_videos = db.query(VideoTask).filter(VideoTask.user_id == user.id).count()
     return UserStats(
         total_videos=total_videos,
         videos_this_month=user.videos_used_this_month,

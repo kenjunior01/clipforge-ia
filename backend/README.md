@@ -1,6 +1,22 @@
-# 🚀 ClipForge IA — Backend SaaS
+# 🚀 ClipForge IA — Backend SaaS + Web App
 
-Backend completo em **FastAPI** para a plataforma ClipForge IA, com autenticação JWT, banco de dados, pagamentos via **Paysuite (M-Pesa / eMola)**, fila de tarefas e API REST.
+Backend completo em **FastAPI** para a plataforma ClipForge IA, com autenticação JWT, banco de dados, créditos, pagamentos via **Paysuite (M-Pesa / eMola)**, fila de tarefas e API REST — e a **aplicação web** (servida pelo próprio FastAPI em `/`) para registar, criar vídeos, comprar planos/créditos e acompanhar pagamentos.
+
+---
+
+## 🖥️ Aplicação web (`/`)
+
+Abra `http://localhost:8000/` (ou o domínio do deploy) para usar a interface completa:
+
+- **Estúdio** — criar tarefas de vídeo (9:16, 16:9, 1:1), aplicar modelos de roteiro, importar lotes CSV e acompanhar a fila de renderização
+- **Planos** — assinaturas de 30 dias com pagamento M-Pesa ou e-Mola (checkout Paysuite + acompanhamento automático)
+- **Créditos** — saldo, pacotes avulsos e histórico de movimentos
+- **Pagamentos** — histórico de checkouts e sincronização manual com a Paysuite
+- **Conta** — dados pessoais e utilização
+
+A interface é HTML/CSS/JS sem build (módulos `frontend.py`, `frontend_css.py`, `frontend_js.py`) e fala com a mesma API documentada em `/docs`.
+
+> As tarefas criadas ficam com estado **Na fila** até um worker de renderização as consumir e reportar o progresso via `POST /internal/tasks/{task_id}/status`. Se uma tarefa falhar, os créditos e a cota mensal são devolvidos automaticamente (uma única vez).
 
 ---
 
@@ -8,14 +24,26 @@ Backend completo em **FastAPI** para a plataforma ClipForge IA, com autenticaç�
 
 ```
 backend/
-├── main.py              # Aplicação FastAPI com todas as rotas
+├── main.py              # Aplicação FastAPI com todas as rotas (inclui a app em /)
+├── frontend.py          # Página HTML da aplicação web
+├── frontend_css.py      # Estilos da aplicação web
+├── frontend_js.py       # Lógica da aplicação web (sem dependências)
 ├── config.py            # Configurações via variáveis de ambiente
 ├── database.py          # Conexão SQLAlchemy + sessão
 ├── models.py            # Modelos: User, Subscription, VideoTask, Payment
+├── credits_model.py     # Modelos de créditos (UserCredit, CreditTransaction)
+├── credits_schema.py    # Schemas e catálogo de pacotes de créditos
+├── credits_service.py   # Lógica de saldo, consumo e histórico de créditos
+├── catalog.py           # Catálogo único de preços/planos no servidor
 ├── schemas.py           # Schemas Pydantic (validação de entrada/saída)
 ├── auth.py              # Autenticação JWT + hash de senha (bcrypt)
-├── payments.py          # Integração Paysuite (M-Pesa / eMola)
-├── tasks.py             # Gerenciamento de tarefas de vídeo + limites por plano
+├── payments.py          # Cliente da API Paysuite (checkout e links)
+├── payments_service.py  # Checkout, webhook HMAC, sincronização e entrega idempotente
+├── tasks.py             # Tarefas de vídeo, limites por plano e estorno em falha
+├── batch.py             # Importação de lotes CSV
+├── script_templates.py  # Modelos de roteiro
+├── docs_page.py         # Documentação HTML da API (/docs)
+├── tests/               # Testes automatizados (pytest + TestClient)
 ├── requirements.txt     # Dependências Python
 ├── .env.example         # Exemplo de variáveis de ambiente
 └── README.md            # Este arquivo
@@ -53,10 +81,20 @@ uv run uvicorn main:app --reload --host 0.0.0.0 --port 8000
 python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-A API estará disponível em:
-- **API:** http://localhost:8000
-- **Documentação interativa (Swagger):** http://localhost:8000/docs
-- **ReDoc:** http://localhost:8000/redoc
+A aplicação e a API estarão disponíveis em:
+- **Aplicação web:** http://localhost:8000/
+- **API:** http://localhost:8000 (documentação em http://localhost:8000/docs)
+- **OpenAPI JSON:** http://localhost:8000/openapi.json
+- **Estado do serviço:** http://localhost:8000/health
+
+### Testes
+
+```bash
+cd backend
+.venv/bin/python -m pytest -q
+```
+
+Os testes usam SQLite temporário e um cliente Paysuite falso — não fazem chamadas reais.
 
 ---
 
@@ -124,42 +162,80 @@ curl -X POST http://localhost:8000/videos \
 
 ---
 
-## 💳 Pagamentos (Paysuite — M-Pesa / eMola)
+## 💳 Pagamentos
+
+O valor de cada checkout é sempre calculado no servidor a partir de `catalog.py`; o plano ou os créditos só são entregues depois de o pagamento ser confirmado (uma única vez).
 
 | Endpoint | Método | Descrição |
 |----------|--------|-----------|
-| `/payments/create` | POST | Criar solicitação de pagamento móvel |
-| `/payments/{id}` | GET | Consultar pagamento |
-| `/webhook/paysuite` | POST | Webhook do Paysuite (confirmação automática) |
+| `/payments/options` | GET | Planos, pacotes, métodos disponíveis e links de pagamento |
+| `/payments/checkout` | POST | Checkout para plano ou créditos (`method`: `mpesa`, `emola`, `paypal` ou `link`) |
+| `/payments/me` | GET | Histórico de pagamentos do utilizador |
+| `/payments/{id}` | GET | Consultar pagamento (sincroniza com o provider se estiver pendente) |
+| `/payments/{id}/sync` | POST | Forçar sincronização/captura no provider |
+| `/payments/links` | POST | Criar um link Paysuite pela API (requer `PAYSUITE_API_TOKEN`) |
+| `/webhook/paysuite` | POST | Webhook Paysuite (`X-Signature` = HMAC-SHA256 do corpo) |
+| `/webhook/paypal` | POST | Webhook PayPal (assinatura verificada na API oficial) |
+| `/internal/payments/{id}/confirm` | POST | Confirmar manualmente um pagamento pendente (`X-Internal-API-Key`) |
 
-### Criar pagamento
+### Métodos suportados
+
+- **M-Pesa / e-Mola (Paysuite)** — checkout dinâmico pela API Paysuite (`PAYSUITE_API_TOKEN`) e confirmação automática por webhook ou sincronização.
+- **Link Paysuite (`link`)** — usa um link de pagamento alojado criado no painel da Paysuite, indexado pelo id do plano/pacote em `PAYSUITE_PAYMENT_LINKS` (por omissão a assinatura **Pro** usa `https://paysuite.tech/l/k0h9kj54dfx4`). Sem token da API, os botões M-Pesa/e-Mola usam automaticamente este link quando existe um para o item. Como o link alojado não tem confirmação automática, o pagamento é confirmado pela equipa com:
+
 ```bash
-curl -X POST http://localhost:8000/payments/create \
+curl -X POST https://SEU-BACKEND/internal/payments/1/confirm \
+  -H "X-Internal-API-Key: $INTERNAL_API_KEY"
+```
+
+- **PayPal (`paypal`)** — pedidos Orders v2 em USD (`price_usd`), aprovação no PayPal e captura automática na sincronização (`GET /payments/{id}`, `POST /payments/{id}/sync` ou ao voltar para `/pagamento/sucesso?token=<order_id>`). A confirmação por webhook `PAYMENT.CAPTURE.COMPLETED` é recomendada. Requer `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` e `PAYPAL_MODE` (`sandbox`/`live`); `PAYPAL_WEBHOOK_ID` é necessário para o webhook.
+
+### Checkout
+```bash
+curl -X POST http://localhost:8000/payments/checkout \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
-  -d '{
-    "amount_mzn": 150,
-    "operator": "m-pesa",
-    "phone": "+258821234567",
-    "description": "Plano Starter ClipForge IA"
-  }'
+  -d '{"purpose": "subscription", "plan": "pro", "method": "link"}'
 ```
 
-### Configurar webhook no Paysuite
-Na dashboard do Paysuite, aponte o webhook para:
+### Webhooks
+Configure na dashboard da Paysuite e do PayPal:
 ```
 https://seu-dominio.com/webhook/paysuite
+https://seu-dominio.com/webhook/paypal
 ```
 
 ---
 
-## 🔗 Conectando com a WebUI (Streamlit)
+## 🤖 Geração de roteiro com IA (Vercel AI Gateway)
 
-A WebUI existente em `webui/Main.py` pode consumir esta API via HTTP. Você precisará:
+| Endpoint | Método | Descrição |
+|----------|--------|-----------|
+| `/ai/status` | GET | Indica se a geração com IA está configurada e qual o modelo |
+| `/ai/script` | POST | Gera título, gancho, cenas, roteiro e hashtags a partir do tema |
 
-1. Rodar o backend na porta 8000
-2. Configurar `CORS_ORIGINS` no `.env` para incluir o endereço da WebUI
-3. Adicionar chamadas à API no frontend Streamlit (login, cadastro, criação de vídeo, consulta de status)
+A autenticação no Gateway é feita com o token OIDC da Vercel (`VERCEL_OIDC_TOKEN`, automático no preview e em deploys) ou `AI_GATEWAY_API_KEY` fora da Vercel. O modelo predefinido é `openai/gpt-4o-mini` (`AI_GATEWAY_MODEL`). No estúdio da aplicação o botão **Gerar roteiro com IA** preenche o roteiro do formulário.
+
+```bash
+curl -X POST http://localhost:8000/ai/script \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"subject": "Como poupar energia em casa", "aspect_ratio": "9:16"}'
+```
+
+---
+
+## 🗄️ Base de dados (Neon Postgres)
+
+Em produção/preview a integração **Neon** injeta `DATABASE_URL`/`POSTGRES_URL` e o backend usa esse Postgres automaticamente (o schema é criado no arranque). Em desenvolvimento local sem essas variáveis é usado SQLite (`DATABASE_URL=sqlite:///./clipforge_local.db`). O `config.py` lê `backend/.env` e, como fallback, `../.env.development.local`.
+
+---
+
+## 🔗 WebUI Streamlit (legado)
+
+A aplicação web SaaS é servida pelo próprio backend em `/`. A WebUI Streamlit em `webui/Main.py` continua a existir como ferramenta local de geração de vídeo no desktop e **não** está ligada a esta API (login, créditos e pagamentos).
+
+Se precisar de a consumir, adicione o endereço dela em `CORS_ORIGINS` no `.env` e use os endpoints documentados em `/docs`.
 
 ---
 
